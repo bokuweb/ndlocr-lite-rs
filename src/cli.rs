@@ -10,6 +10,18 @@ pub const DEFAULT_RECOGNIZE_MODEL50_PATH: &str =
     "models/parseq-ndl-24x384-50-tiny-300epoch-tegaki3-r8data-202604.onnx";
 pub const DEFAULT_CHARSET_PATH: &str = "ndlocr/src/config/NDLmoji.yaml";
 
+const V2_DETECT_MODEL_PATH: &str = "models/deim-s-1024x1024-261124.onnx";
+const V2_RECOGNIZE_MODEL_PATH: &str = "models/parseq-ndl-24x768-100-tiny-153epoch-261124.onnx";
+const V2_RECOGNIZE_MODEL30_PATH: &str = "models/parseq-ndl-24x256-30-tiny-499epoch-261124.onnx";
+const V2_RECOGNIZE_MODEL50_PATH: &str = "models/parseq-ndl-24x384-50-tiny-278epoch-261124.onnx";
+const V2_CHARSET_PATH: &str = "models/NDLmoji.yaml";
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum ModelSet {
+    V1,
+    V2,
+}
+
 #[derive(Debug, Parser)]
 #[command(name = "ndlocr-lite-rs")]
 pub struct Cli {
@@ -27,7 +39,14 @@ pub enum Command {
 
 #[derive(Debug, Args)]
 pub struct DetectArgs {
-    #[arg(long, default_value = DEFAULT_DETECT_MODEL_PATH)]
+    /// Select the upstream defaults for model and charset paths.
+    #[arg(long, value_enum, default_value = "v1")]
+    pub model_set: ModelSet,
+    #[arg(
+        long,
+        default_value = DEFAULT_DETECT_MODEL_PATH,
+        default_value_if("model_set", "v2", V2_DETECT_MODEL_PATH)
+    )]
     pub model: PathBuf,
     #[arg(long)]
     pub image: PathBuf,
@@ -35,17 +54,35 @@ pub struct DetectArgs {
 
 #[derive(Debug, Args)]
 pub struct RecognizeArgs {
-    #[arg(long, default_value = DEFAULT_RECOGNIZE_MODEL_PATH)]
+    /// Select the upstream defaults for model and charset paths.
+    #[arg(long, value_enum, default_value = "v1")]
+    pub model_set: ModelSet,
+    #[arg(
+        long,
+        default_value = DEFAULT_RECOGNIZE_MODEL_PATH,
+        default_value_if("model_set", "v2", V2_RECOGNIZE_MODEL_PATH)
+    )]
     pub model: PathBuf,
     #[arg(long)]
     pub image: PathBuf,
-    #[arg(long, default_value = DEFAULT_CHARSET_PATH)]
+    #[arg(
+        long,
+        default_value = DEFAULT_CHARSET_PATH,
+        default_value_if("model_set", "v2", V2_CHARSET_PATH)
+    )]
     pub charset: PathBuf,
 }
 
 #[derive(Debug, Args)]
 pub struct RecognizePageArgs {
-    #[arg(long, default_value = DEFAULT_DETECT_MODEL_PATH)]
+    /// Select the upstream defaults for model and charset paths.
+    #[arg(long, value_enum, default_value = "v1")]
+    pub model_set: ModelSet,
+    #[arg(
+        long,
+        default_value = DEFAULT_DETECT_MODEL_PATH,
+        default_value_if("model_set", "v2", V2_DETECT_MODEL_PATH)
+    )]
     pub det_model: PathBuf,
     #[arg(long, default_value_t = 0.25)]
     pub det_conf_threshold: f32,
@@ -54,11 +91,19 @@ pub struct RecognizePageArgs {
     /// 行検出をページ全体に加えて N×N のタイルでも行い統合する（1 は従来どおり。docs/tiled_detection.md）。
     #[arg(long, default_value_t = 1)]
     pub detect_tiles: usize,
-    #[arg(long, default_value = DEFAULT_RECOGNIZE_MODEL_PATH)]
+    #[arg(
+        long,
+        default_value = DEFAULT_RECOGNIZE_MODEL_PATH,
+        default_value_if("model_set", "v2", V2_RECOGNIZE_MODEL_PATH)
+    )]
     pub model: PathBuf,
     #[arg(long)]
     pub image: PathBuf,
-    #[arg(long, default_value = DEFAULT_CHARSET_PATH)]
+    #[arg(
+        long,
+        default_value = DEFAULT_CHARSET_PATH,
+        default_value_if("model_set", "v2", V2_CHARSET_PATH)
+    )]
     pub charset: PathBuf,
     #[arg(
         long,
@@ -72,9 +117,17 @@ pub struct RecognizePageArgs {
     pub min_line_confidence: f32,
     #[arg(long, default_value_t = true, action = ArgAction::Set)]
     pub enable_cascade: bool,
-    #[arg(long, default_value = DEFAULT_RECOGNIZE_MODEL30_PATH)]
+    #[arg(
+        long,
+        default_value = DEFAULT_RECOGNIZE_MODEL30_PATH,
+        default_value_if("model_set", "v2", V2_RECOGNIZE_MODEL30_PATH)
+    )]
     pub model30: PathBuf,
-    #[arg(long, default_value = DEFAULT_RECOGNIZE_MODEL50_PATH)]
+    #[arg(
+        long,
+        default_value = DEFAULT_RECOGNIZE_MODEL50_PATH,
+        default_value_if("model_set", "v2", V2_RECOGNIZE_MODEL50_PATH)
+    )]
     pub model50: PathBuf,
     #[arg(long, default_value_t = 25)]
     pub cascade_threshold_30_to_50: usize,

@@ -2,6 +2,8 @@
 import hashlib
 import importlib.util
 import tempfile
+import json
+from unittest.mock import patch
 import unittest
 from pathlib import Path
 
@@ -25,6 +27,28 @@ class FetchAssetsTests(unittest.TestCase):
             (target / "model.onnx").write_bytes(b"broken")
             with self.assertRaises(ValueError):
                 self.fetch.fetch_asset(asset, target, offline=True)
+
+    def test_v2_fetch_and_offline_use_the_pinned_manifest(self):
+        root = Path(__file__).resolve().parents[1]
+        manifest = json.loads((root / "docs/upstream-assets-v2.json").read_text())
+        self.assertEqual(manifest["revision"], "1f3adc7af311af1ce4cbbd4d9089f30781d01313")
+        names = {asset["name"] for asset in manifest["assets"]}
+        self.assertTrue({
+            "deim-s-1024x1024-261124.onnx",
+            "parseq-ndl-24x256-30-tiny-499epoch-261124.onnx",
+            "parseq-ndl-24x384-50-tiny-278epoch-261124.onnx",
+            "parseq-ndl-24x768-100-tiny-153epoch-261124.onnx",
+            "NDLmoji.yaml",
+            "LICENCE",
+            "LICENCE_DEPENDENCEIES",
+        } <= names)
+        with patch("sys.argv", ["fetch", "models", "--version", "v2", "--offline"]):
+            with patch.object(self.fetch, "fetch_asset") as fetch_asset:
+                self.fetch.main()
+            self.assertEqual(
+                [call.args for call in fetch_asset.call_args_list],
+                [(asset, Path("models"), True) for asset in manifest["assets"]],
+            )
 
     def test_bad_download_preserves_existing_file(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,0 +1,49 @@
+{
+  "repository": "https://github.com/ndl-lab/ndlocr-lite",
+  "revision": "1f3adc7af311af1ce4cbbd4d9089f30781d01313",
+  "latest_reviewed_tag": "2.0.0",
+  "assets": [
+    {
+      "name": "deim-s-1024x1024-261124.onnx",
+      "path": "src/model/deim-s-1024x1024-261124.onnx",
+      "url": "https://lab.ndl.go.jp/dataset/ndlocr-lite/onnx/v2/deim-s-1024x1024-261124.onnx",
+      "sha256": "f9a41c8453dd687f370bee199fd6d47ecf583cc14f1d839a0b416db39b356e8c"
+    },
+    {
+      "name": "parseq-ndl-24x256-30-tiny-499epoch-261124.onnx",
+      "path": "src/model/parseq-ndl-24x256-30-tiny-499epoch-261124.onnx",
+      "url": "https://lab.ndl.go.jp/dataset/ndlocr-lite/onnx/v2/parseq-ndl-24x256-30-tiny-499epoch-261124.onnx",
+      "sha256": "063ec5b3201bce79d56c3ad73b5726cf76ec6a82f42e11a89466ae683755296c"
+    },
+    {
+      "name": "parseq-ndl-24x384-50-tiny-278epoch-261124.onnx",
+      "path": "src/model/parseq-ndl-24x384-50-tiny-278epoch-261124.onnx",
+      "url": "https://lab.ndl.go.jp/dataset/ndlocr-lite/onnx/v2/parseq-ndl-24x384-50-tiny-278epoch-261124.onnx",
+      "sha256": "d3dd9e7733aeff5c9f50687c7da6e8d01915a0bf07cfbefe1d9ac58241c61471"
+    },
+    {
+      "name": "parseq-ndl-24x768-100-tiny-153epoch-261124.onnx",
+      "path": "src/model/parseq-ndl-24x768-100-tiny-153epoch-261124.onnx",
+      "url": "https://lab.ndl.go.jp/dataset/ndlocr-lite/onnx/v2/parseq-ndl-24x768-100-tiny-153epoch-261124.onnx",
+      "sha256": "06462b0dbd5b0b8508545c8c3d485cf20dbf4ffa652fe145e69c9e7457080602"
+    },
+    {
+      "name": "NDLmoji.yaml",
+      "path": "src/config/NDLmoji.yaml",
+      "url": "https://raw.githubusercontent.com/ndl-lab/ndlocr-lite/1f3adc7af311af1ce4cbbd4d9089f30781d01313/src/config/NDLmoji.yaml",
+      "sha256": "f6ad5a2de444b495155866af811cf1a98309dcae3225db802767ea531a2dc529"
+    },
+    {
+      "name": "LICENCE",
+      "path": "LICENCE",
+      "url": "https://raw.githubusercontent.com/ndl-lab/ndlocr-lite/1f3adc7af311af1ce4cbbd4d9089f30781d01313/LICENCE",
+      "sha256": "12538e73c4a1e05fc0c0b75d9d4de657f139d94ebc5f44b03a84cc1f793358f0"
+    },
+    {
+      "name": "LICENCE_DEPENDENCEIES",
+      "path": "LICENCE_DEPENDENCEIES",
+      "url": "https://raw.githubusercontent.com/ndl-lab/ndlocr-lite/1f3adc7af311af1ce4cbbd4d9089f30781d01313/LICENCE_DEPENDENCEIES",
+      "sha256": "73bf4bb88c77c302c00e7c237460beff4c63219c73c7521dab0f2f79dca324e6"
+    }
+  ]
+}
