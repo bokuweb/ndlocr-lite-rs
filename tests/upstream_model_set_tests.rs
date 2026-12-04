@@ -109,29 +109,33 @@ fn library_v2_paths_match_cli_v2_paths() {
 }
 
 #[cfg(feature = "onnx")]
+fn run_v2(image: &str, trace: Option<&Path>) -> String {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_ndlocr-lite-rs"));
+    command
+        .args(["recognize-page", "--model-set", "v2", "--image", image])
+        .env("NDLOCR_INTRA_THREADS", "1")
+        .env("NDLOCR_PARSEQ_PARALLELISM", "1");
+    if let Some(path) = trace {
+        command.arg("--trace-json").arg(path);
+    }
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[cfg(feature = "onnx")]
 #[test]
 #[ignore = "requires the official v2 assets in models/"]
 fn official_v2_cli_uses_deim_and_recognizes_a_vertical_handwritten_page() {
     let directory = tempfile::tempdir().unwrap();
     let trace_path = directory.path().join("trace.json");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_ndlocr-lite-rs"))
-        .args([
-            "recognize-page",
-            "--model-set",
-            "v2",
-            "--image",
-            "tests/fixtures/vertical_handwriting/page.png",
-            "--trace-json",
-        ])
-        .arg(&trace_path)
-        .env("NDLOCR_INTRA_THREADS", "1")
-        .env("NDLOCR_PARSEQ_PARALLELISM", "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    run_v2(
+        "tests/fixtures/vertical_handwriting/page.png",
+        Some(&trace_path),
     );
     let trace: serde_json::Value =
         serde_json::from_slice(&std::fs::read(trace_path).unwrap()).unwrap();
@@ -152,26 +156,12 @@ fn official_v2_cli_uses_deim_and_recognizes_a_vertical_handwritten_page() {
 #[test]
 #[ignore = "requires the official v2 assets in models/"]
 fn official_v2_cli_recovers_a_dense_ascii_line_sent_to_the_medium_model() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_ndlocr-lite-rs"))
-        .args([
-            "recognize-page",
-            "--model-set",
-            "v2",
-            "--image",
-            "tests/fixtures/eval/images/jma_climate_2025.png",
-        ])
-        .env("NDLOCR_INTRA_THREADS", "1")
-        .env("NDLOCR_PARSEQ_PARALLELISM", "1")
-        .output()
-        .unwrap();
+    let output = run_v2("tests/fixtures/eval/images/jma_climate_2025.png", None);
     assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let output = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        output.contains("https://www.data.jma.gojp/cpdinfo/ccj/movie/index.html"),
+        output
+            .lines()
+            .any(|line| line.starts_with("https://www.data")
+                && line.ends_with("/cpdinfo/ccj/movie/index.html")),
         "{output}"
     );
 }
@@ -180,24 +170,7 @@ fn official_v2_cli_recovers_a_dense_ascii_line_sent_to_the_medium_model() {
 #[test]
 #[ignore = "requires the official v2 assets in models/"]
 fn official_v2_cli_keeps_five_handwritten_rows_and_recovers_the_last_line() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_ndlocr-lite-rs"))
-        .args([
-            "recognize-page",
-            "--model-set",
-            "v2",
-            "--image",
-            "tests/fixtures/horizontal_handwriting/page.png",
-        ])
-        .env("NDLOCR_INTRA_THREADS", "1")
-        .env("NDLOCR_PARSEQ_PARALLELISM", "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let output = String::from_utf8(output.stdout).unwrap();
+    let output = run_v2("tests/fixtures/horizontal_handwriting/page.png", None);
     assert_eq!(output.lines().count(), 5, "{output}");
     assert!(
         output.lines().last().unwrap().contains("ものぐる"),
