@@ -378,3 +378,34 @@ fn kana_retry_requires_two_agreeing_prefix_extensions() {
     assert!(recover(192, a, "あかさたなはまやとものくれ").is_none());
     assert!(recover(192, a, "あかさたにほまやらわかきく").is_none());
 }
+
+#[test]
+fn compressed_line_retry_selects_only_a_local_high_confidence_change() {
+    let base = rec(
+        "資料の編集手順では入力欄を確認してからアクセシピリティ要件を定めます。",
+        0.993,
+    );
+    let good = "資料の編集手順では入力欄を確認してからアクセシビリティ要件を定めます。";
+    assert_eq!(
+        recheck_compressed_horizontal(&base, 768, 24, (384, 24), || Ok(rec(good, 0.999)))
+            .unwrap()
+            .text,
+        good
+    );
+    for (width, text, confidence) in [
+        (767, good, 0.999),
+        (768, good, 0.995),
+        (
+            768,
+            "資料の編集手順では検索方法を根本から変更して利用者向けに報告します。",
+            0.999,
+        ),
+    ] {
+        assert!(
+            recheck_compressed_horizontal(&base, width, 24, (384, 24), || Ok(rec(
+                text, confidence
+            )))
+            .is_none()
+        );
+    }
+}

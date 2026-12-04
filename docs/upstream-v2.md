@@ -1,5 +1,7 @@
 # NDLOCR-Lite 2.0.0 取り込み仕様と精度評価
 
+初回評価以降のモデル再判定、縦中横、異体字包摂は [追加評価](upstream-v2-followup.md) を参照。
+
 ## Phase 1　公式モデルの取得と CLI
 
 2026-11-24 公開の [2.0.0](https://github.com/ndl-lab/ndlocr-lite/releases/tag/2.0.0)（`1f3adc7`）を固定する。公式公開先の DEIM、PARSeq 30・50・100 と、固定タグの文字集合・ライセンス通知を既存のハッシュ検証付き取得手順で扱う。旧版の取得・再検証も継続できるようにする。

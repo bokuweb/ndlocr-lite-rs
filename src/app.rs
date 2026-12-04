@@ -30,6 +30,7 @@ pub struct PageOptions {
     pub binarize_threshold: u8,
     pub min_line_confidence: f32,
     pub enable_cascade: bool,
+    pub enable_tcy: bool,
     pub cascade_threshold_30_to_50: usize,
     pub cascade_threshold_50_to_100: usize,
     pub split_long_lines: bool,
@@ -37,6 +38,7 @@ pub struct PageOptions {
     pub quality_boost: bool,
     pub quality_boost_min_delta: f32,
     pub structure_rules: bool,
+    pub character_inclusion: bool,
     pub post_dict: Option<PostprocessDict>,
     pub rule_pack: Option<RulePack>,
     /// Build the `--trace-json` document in [`PageResult::trace`].
@@ -59,6 +61,7 @@ impl Default for PageOptions {
             binarize_threshold: 220,
             min_line_confidence: 0.30,
             enable_cascade: true,
+            enable_tcy: false,
             cascade_threshold_30_to_50: 25,
             cascade_threshold_50_to_100: 45,
             split_long_lines: true,
@@ -66,6 +69,7 @@ impl Default for PageOptions {
             quality_boost: false,
             quality_boost_min_delta: 0.03,
             structure_rules: true,
+            character_inclusion: false,
             post_dict: None,
             rule_pack: None,
             trace: false,
@@ -111,6 +115,7 @@ impl RecognizePageArgs {
             binarize_threshold: self.binarize_threshold,
             min_line_confidence: self.min_line_confidence,
             enable_cascade: self.enable_cascade,
+            enable_tcy: self.enable_tcy,
             cascade_threshold_30_to_50: self.cascade_threshold_30_to_50,
             cascade_threshold_50_to_100: self.cascade_threshold_50_to_100,
             split_long_lines: self.split_long_lines,
@@ -118,6 +123,7 @@ impl RecognizePageArgs {
             quality_boost: self.quality_boost,
             quality_boost_min_delta: self.quality_boost_min_delta,
             structure_rules: self.structure_rules,
+            character_inclusion: self.character_inclusion,
             post_dict,
             rule_pack,
             trace: self.trace_json.is_some(),
@@ -635,6 +641,52 @@ impl CachedPageRecognizer {
             {
                 *result = recovered;
             }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
+                && normalize_pred_char_bucket(line.pred_char_count) == 2.0
+                && let Some(pool50) = self.pool50.as_ref()
+                && let Some(rechecked) =
+                    crate::infer::dense_line_recovery::recheck_compressed_horizontal(
+                        result,
+                        line.crop.width,
+                        line.crop.height,
+                        pool50.input_dimensions(),
+                        || {
+                            self.pool100.recognize_horizontal_rgb_u8(
+                                &line.crop.data,
+                                line.crop.width,
+                                line.crop.height,
+                            )
+                        },
+                    )
+            {
+                *result = rechecked;
+            }
+            if options.enable_tcy
+                && isolated
+                && line.is_vertical
+                && let Some(recovered) = crate::infer::tate_chu_yoko::recover(
+                    result,
+                    &line.crop.data,
+                    line.crop.width,
+                    line.crop.height,
+                    options.binarize_threshold,
+                    |crop, orientation| match orientation {
+                        parseq::ParseqOrientation::Horizontal => self
+                            .pool30
+                            .as_ref()
+                            .unwrap_or(&self.pool100)
+                            .recognize_horizontal_rgb_u8(&crop.data, crop.width, crop.height),
+                        parseq::ParseqOrientation::Auto => {
+                            self.pool100
+                                .recognize_rgb_u8(&crop.data, crop.width, crop.height)
+                        }
+                    },
+                )
+            {
+                *result = recovered;
+            }
         }
         Ok(recognized)
     }
@@ -925,7 +977,9 @@ pub fn recognize_page_rgb_u8(
             "use_deim_detection": options.use_deim_detection,
             "binarize_threshold": options.binarize_threshold,
             "quality_boost": options.quality_boost,
+            "enable_tcy": options.enable_tcy,
             "structure_rules": options.structure_rules,
+            "character_inclusion": options.character_inclusion,
         })
     });
     let mut detection_status = "disabled".to_string();
@@ -1252,6 +1306,11 @@ pub fn recognize_page_rgb_u8(
     if let Some(pack) = options.rule_pack.as_ref() {
         lines = pack.apply(&lines);
     }
+    if options.character_inclusion {
+        for line in &mut lines {
+            *line = crate::output::character_inclusion::apply_character_inclusion(line);
+        }
+    }
     let body = lines.join("\n");
     let trace = trace.finish(&body);
     Ok(PageResult { lines, body, trace })
@@ -1285,6 +1344,11 @@ pub fn run_cli(cli: Cli) -> Result<()> {
         }
         Command::Recognize(args) => {
             let text = parseq::recognize_image(&args.model, &args.image, &args.charset)?;
+            let text = if args.character_inclusion {
+                crate::output::character_inclusion::apply_character_inclusion(&text)
+            } else {
+                text
+            };
             println!("{text}");
         }
         Command::RecognizePage(args) => {

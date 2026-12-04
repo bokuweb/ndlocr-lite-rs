@@ -163,6 +163,12 @@ In Rust, use `PageOptions::for_model_set(cli::ModelSet::V2)`. In browser OCR,
 pass `modelSet: 'v2'` to `createRecognizer` and serve the fetched files from
 `modelBaseUrl`. The default model bundle is v1.
 
+Use `recognize-page --enable-tcy` to recheck horizontal letters and digits
+embedded in vertical text. Both recognition commands accept
+`--character-inclusion` to apply the upstream character mapping to output.
+Browser OCR exposes the same opt-ins as `enableTcy` and `characterInclusion`.
+See [the follow-up evaluation](docs/upstream-v2-followup.md) for results and examples.
+
 Reusable horizontal-line preprocessing is available through
 `pipeline::line_chunks::split_line`; both simple line detectors preserve nearby
 thin edge glyphs. Domain-specific text replacement remains external rule-pack policy.

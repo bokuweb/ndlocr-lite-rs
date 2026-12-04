@@ -74,6 +74,9 @@ pub struct RecognizeArgs {
         default_value_if("model_set", "v2", V2_CHARSET_PATH)
     )]
     pub charset: PathBuf,
+    /// Apply the upstream character inclusion mapping to the output.
+    #[arg(long)]
+    pub character_inclusion: bool,
 }
 
 #[derive(Debug, Args)]
@@ -120,6 +123,9 @@ pub struct RecognizePageArgs {
     pub min_line_confidence: f32,
     #[arg(long, default_value_t = true, action = ArgAction::Set)]
     pub enable_cascade: bool,
+    /// Recognize horizontal alphanumeric groups embedded in vertical lines.
+    #[arg(long)]
+    pub enable_tcy: bool,
     #[arg(
         long,
         default_value = DEFAULT_RECOGNIZE_MODEL30_PATH,
@@ -146,6 +152,9 @@ pub struct RecognizePageArgs {
     pub quality_boost_min_delta: f32,
     #[arg(long, default_value_t = true, action = ArgAction::Set)]
     pub structure_rules: bool,
+    /// Apply the upstream character inclusion mapping to the output.
+    #[arg(long)]
+    pub character_inclusion: bool,
     #[arg(long)]
     pub rule_pack: Option<PathBuf>,
     #[arg(long)]

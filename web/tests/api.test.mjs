@@ -52,22 +52,22 @@ test('initialization has a finite timeout', async () => {
   await assert.rejects(createRecognizer({modelBaseUrl:'/models', timeoutMs:10}), /timed out/);
 });
 
-test('selects v2 for the OCR worker and rejects an unknown model set', async () => {
+test('forwards model and output options to the OCR worker', async () => {
   globalThis.crossOriginIsolated = true;
-  const ocrModelSets = [];
+  const ocrOptions = [];
   globalThis.Worker = class {
     constructor(url) { this.url = url; }
     terminate() {}
     postMessage(message) {
-      if (this.url.pathname.endsWith('/ocr.worker.js')) ocrModelSets.push(message.modelSet);
+      if (this.url.pathname.endsWith('/ocr.worker.js')) ocrOptions.push([message.modelSet, message.enableTcy, message.characterInclusion]);
       message.port.close();
       queueMicrotask(() => this.onmessage({data: {id: message.id, result: true}}));
     }
   };
   const v1 = await createRecognizer({ modelBaseUrl: '/models' });
-  const v2 = await createRecognizer({ modelBaseUrl: '/models', modelSet: 'v2' });
+  const v2 = await createRecognizer({ modelBaseUrl: '/models', modelSet: 'v2', enableTcy: true, characterInclusion: true });
   v1.dispose();
   v2.dispose();
-  assert.deepEqual(ocrModelSets, ['v1', 'v2']);
+  assert.deepEqual(ocrOptions, [['v1', false, false], ['v2', true, true]]);
   await assert.rejects(createRecognizer({ modelBaseUrl: '/models', modelSet: 'unknown' }), /modelSet/);
 });

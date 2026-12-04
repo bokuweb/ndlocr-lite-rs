@@ -177,3 +177,23 @@ fn official_v2_cli_keeps_five_handwritten_rows_and_recovers_the_last_line() {
         "{output}"
     );
 }
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn opt_in_tcy_recovers_horizontal_letters_within_a_vertical_page() {
+    let image = ndlocr_lite_rs::io::load_rgb_u8(Path::new(
+        "tests/fixtures/tate_chu_yoko/images/mincho-06.png",
+    ))
+    .unwrap();
+    let mut options = ndlocr_lite_rs::PageOptions::for_model_set(ndlocr_lite_rs::cli::ModelSet::V2);
+    let recognize = |options: &ndlocr_lite_rs::PageOptions| {
+        ndlocr_lite_rs::recognize_page_rgb_u8(&image.data, image.width, image.height, options)
+            .unwrap()
+            .body
+    };
+    let expected = include_str!("fixtures/tate_chu_yoko/truth/mincho-06.txt").trim_end();
+    assert_ne!(recognize(&options), expected);
+    options.enable_tcy = true;
+    assert_eq!(recognize(&options), expected);
+}

@@ -1,6 +1,56 @@
 //! 極端に圧縮された横長行の短い初回結果を、同じモデルで再確認する。
 use crate::infer::parseq::RecognizeResult;
 
+/// Confirm a small transcription change when the medium model compresses a long row.
+pub(crate) fn recheck_compressed_horizontal(
+    base: &RecognizeResult,
+    width: usize,
+    height: usize,
+    input: (usize, usize),
+    recognize: impl FnOnce() -> anyhow::Result<RecognizeResult>,
+) -> Option<RecognizeResult> {
+    let (input_width, input_height) = input;
+    if height == 0
+        || input_width == 0
+        || input_height == 0
+        || width as u128 * (input_height as u128)
+            < (height as u128 * input_width as u128).checked_mul(2)?
+        || !(0.95..=0.996).contains(&base.mean_confidence)
+    {
+        return None;
+    }
+    let original: Vec<_> = base.text.chars().filter(|c| !c.is_whitespace()).collect();
+    if original.len() < 24 {
+        return None;
+    }
+    let candidate = recognize().ok()?;
+    if !(0.99..=1.0).contains(&candidate.mean_confidence)
+        || candidate.mean_confidence - base.mean_confidence < 0.004
+    {
+        return None;
+    }
+    let alternative: Vec<_> = candidate
+        .text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    if original == alternative {
+        return None;
+    }
+    let prefix = original
+        .iter()
+        .zip(&alternative)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let suffix = original[prefix..]
+        .iter()
+        .rev()
+        .zip(alternative[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    (original.len().max(alternative.len()) - prefix - suffix <= 3).then_some(candidate)
+}
+
 /// Use a larger model's extension only when both models read near-identical kana.
 pub(crate) fn recover_short_kana_prefix(
     base: &RecognizeResult,
