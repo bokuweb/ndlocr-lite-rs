@@ -41,6 +41,40 @@ pub(crate) fn select_contexts(rows: &[ScoredRegion<'_>], native: (usize, usize))
         };
         let (start, end, minor_start, minor_end) = axes(rows[parent].bounds);
         let (major, minor) = (end - start, minor_end - minor_start);
+        let parent_row = &rows[parent];
+        if parent_row.mean_confidence >= 0.95 {
+            let full = parent_row.text.trim();
+            let full_len = full.chars().count();
+            for (child, row) in rows.iter().enumerate() {
+                if removed[child]
+                    || !valid(row)
+                    || !(0.95..=parent_row.mean_confidence).contains(&row.mean_confidence)
+                {
+                    continue;
+                }
+                let (a, b, c, d) = axes(row.bounds);
+                let child_minor = d - c;
+                let pad = child_minor / 4;
+                if (b - a) * 3 > major
+                    || child_minor * 5 < minor * 4
+                    || c < minor_start
+                    || d > minor_end
+                    || a < start - pad
+                    || b > end + pad
+                {
+                    continue;
+                }
+                let part = row.text.trim();
+                let part_len = part.chars().count();
+                if part_len >= 3
+                    && part_len <= full_len / 2
+                    && (((a - start).abs() <= pad && full.starts_with(part))
+                        || ((b - end).abs() <= pad && full.ends_with(part)))
+                {
+                    removed[child] = true;
+                }
+            }
+        }
         if major * 4 < minor * 5
             || major as u128 * native.1 as u128 > minor as u128 * native.0 as u128
         {

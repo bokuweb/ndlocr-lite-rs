@@ -1,6 +1,101 @@
 //! 極端に圧縮された横長行の短い初回結果を、同じモデルで再確認する。
 use crate::infer::parseq::RecognizeResult;
 
+/// Use a larger model's extension only when both models read near-identical kana.
+pub(crate) fn recover_short_kana_prefix(
+    base: &RecognizeResult,
+    width: usize,
+    height: usize,
+    input: (usize, usize),
+    recognize50: impl FnOnce() -> anyhow::Result<RecognizeResult>,
+    recognize100: impl FnOnce() -> anyhow::Result<RecognizeResult>,
+) -> Option<RecognizeResult> {
+    let (input_width, input_height) = input;
+    let kana = |ch: char| matches!(ch, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | 'ー');
+    if height == 0
+        || input_width == 0
+        || input_height == 0
+        || (width as u128 * input_height as u128).checked_mul(4)?
+            < (height as u128 * input_width as u128).checked_mul(3)?
+        || !(0.95..=1.0).contains(&base.mean_confidence)
+        || !(4..=6).contains(&base.text.chars().count())
+        || !base.text.chars().all(kana)
+    {
+        return None;
+    }
+
+    let suffix = |result: &RecognizeResult| {
+        let suffix = result.text.strip_prefix(&base.text)?;
+        if !(0.95..=1.0).contains(&result.mean_confidence)
+            || !(8..=20).contains(&suffix.chars().count())
+            || !suffix.chars().all(kana)
+        {
+            return None;
+        }
+        Some(suffix.chars().collect::<Vec<_>>())
+    };
+    let candidate50 = recognize50().ok()?;
+    let suffix50 = suffix(&candidate50)?;
+    let candidate100 = recognize100().ok()?;
+    let suffix100 = suffix(&candidate100)?;
+    let matching = suffix50
+        .iter()
+        .zip(&suffix100)
+        .filter(|(a, b)| a == b)
+        .count();
+    if suffix50.len() != suffix100.len() || matching * 4 < suffix50.len() * 3 {
+        return None;
+    }
+    Some(
+        if candidate50.mean_confidence > candidate100.mean_confidence {
+            candidate50
+        } else {
+            candidate100
+        },
+    )
+}
+
+/// Recheck a short ASCII prefix in a crop heavily compressed by the medium model.
+pub(crate) fn recover_wide_ascii_prefix(
+    base: &RecognizeResult,
+    width: usize,
+    height: usize,
+    input: (usize, usize),
+    recognize: impl FnOnce() -> anyhow::Result<RecognizeResult>,
+) -> Option<RecognizeResult> {
+    let (input_width, input_height) = input;
+    let printable_ascii = |text: &str| text.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
+    if height == 0
+        || input_width == 0
+        || input_height == 0
+        || (width as u128 * input_height as u128).checked_mul(2)?
+            < (height as u128 * input_width as u128).checked_mul(3)?
+        || base.text.len() > 24
+        || !printable_ascii(&base.text)
+        || base.text.bytes().filter(u8::is_ascii_alphanumeric).count() < 12
+    {
+        return None;
+    }
+
+    let candidate = recognize().ok()?;
+    if !(0.95..=1.0).contains(&candidate.mean_confidence) || !printable_ascii(&candidate.text) {
+        return None;
+    }
+    let mut remainder = candidate.text.bytes();
+    for wanted in base.text.bytes() {
+        loop {
+            let actual = remainder.next()?;
+            if actual == wanted {
+                break;
+            }
+            if !actual.is_ascii_punctuation() {
+                return None;
+            }
+        }
+    }
+    (remainder.filter(u8::is_ascii_alphanumeric).count() >= 8).then_some(candidate)
+}
+
 pub(crate) fn recover_dense_horizontal_line<F>(
     base: &RecognizeResult,
     rgb: &[u8],

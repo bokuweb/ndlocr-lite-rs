@@ -147,3 +147,60 @@ fn official_v2_cli_uses_deim_and_recognizes_a_vertical_handwritten_page() {
             .contains("蛍の多く飛びちがひたる")
     );
 }
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_recovers_a_dense_ascii_line_sent_to_the_medium_model() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_ndlocr-lite-rs"))
+        .args([
+            "recognize-page",
+            "--model-set",
+            "v2",
+            "--image",
+            "tests/fixtures/eval/images/jma_climate_2025.png",
+        ])
+        .env("NDLOCR_INTRA_THREADS", "1")
+        .env("NDLOCR_PARSEQ_PARALLELISM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.contains("https://www.data.jma.gojp/cpdinfo/ccj/movie/index.html"),
+        "{output}"
+    );
+}
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_keeps_five_handwritten_rows_and_recovers_the_last_line() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_ndlocr-lite-rs"))
+        .args([
+            "recognize-page",
+            "--model-set",
+            "v2",
+            "--image",
+            "tests/fixtures/horizontal_handwriting/page.png",
+        ])
+        .env("NDLOCR_INTRA_THREADS", "1")
+        .env("NDLOCR_PARSEQ_PARALLELISM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.lines().count(), 5, "{output}");
+    assert!(
+        output.lines().last().unwrap().contains("ものぐる"),
+        "{output}"
+    );
+}

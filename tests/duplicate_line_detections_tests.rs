@@ -170,3 +170,31 @@ fn real_deim_competition_preserves_raw_results_and_unique_recognition() {
         result.lines.len()
     );
 }
+
+#[test]
+fn faint_paper_does_not_hide_a_clear_gutter_between_two_stronger_lines() {
+    let image = ndlocr_lite_rs::io::load_rgb_u8(std::path::Path::new(
+        "tests/fixtures/horizontal_handwriting/page.png",
+    ))
+    .unwrap();
+    let line = |box_xyxy, confidence| Detection {
+        box_xyxy,
+        confidence,
+        class_index: 1,
+        class_name: "line_main".into(),
+        pred_char_count: 3.0,
+    };
+    let detections = vec![
+        line([24, 293, 576, 342], 0.70),
+        line([19, 372, 603, 428], 0.81),
+        line([19, 293, 601, 428], 0.26),
+    ];
+    let select = |rgb: &[u8]| {
+        prepare_line_crops(rgb, image.width, image.height, detections.clone(), 0).unwrap()
+    };
+    assert_eq!(select(&image.data).len(), 2);
+    let mut with_gutter_ink = image.data;
+    let pixel = (358 * image.width + 300) * 3;
+    with_gutter_ink[pixel..pixel + 3].fill(80);
+    assert_eq!(select(&with_gutter_ink).len(), 3);
+}

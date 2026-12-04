@@ -536,10 +536,57 @@ impl CachedPageRecognizer {
         let isolated = crate::infer::dense_line_recovery::isolated_recovery_regions(&bounds);
         for ((line, result), isolated) in crops.iter().zip(recognized.iter_mut()).zip(isolated) {
             if options.enable_cascade
-                && self.pool30.is_some()
+                && isolated
+                && normalize_pred_char_bucket(line.pred_char_count) == 2.0
+                && let Some(pool50) = self.pool50.as_ref()
+                && let Some(recovered) =
+                    crate::infer::dense_line_recovery::recover_wide_ascii_prefix(
+                        result,
+                        line.crop.width,
+                        line.crop.height,
+                        pool50.input_dimensions(),
+                        || {
+                            self.pool100.recognize_horizontal_rgb_u8(
+                                &line.crop.data,
+                                line.crop.width,
+                                line.crop.height,
+                            )
+                        },
+                    )
+            {
+                *result = recovered;
+            }
+            if options.enable_cascade
                 && normalize_pred_char_bucket(line.pred_char_count) == 3.0
+                && let Some(pool30) = self.pool30.as_ref()
                 && let Some(pool50) = self.pool50.as_ref()
             {
+                if isolated
+                    && !line.is_vertical
+                    && let Some(recovered) =
+                        crate::infer::dense_line_recovery::recover_short_kana_prefix(
+                            result,
+                            line.crop.width,
+                            line.crop.height,
+                            pool30.input_dimensions(),
+                            || {
+                                pool50.recognize_horizontal_rgb_u8(
+                                    &line.crop.data,
+                                    line.crop.width,
+                                    line.crop.height,
+                                )
+                            },
+                            || {
+                                self.pool100.recognize_horizontal_rgb_u8(
+                                    &line.crop.data,
+                                    line.crop.width,
+                                    line.crop.height,
+                                )
+                            },
+                        )
+                {
+                    *result = recovered;
+                }
                 *result = crate::infer::short_line_order::check_short_line_order(
                     result.clone(),
                     line.crop.width,
