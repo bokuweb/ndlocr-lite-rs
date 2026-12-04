@@ -141,10 +141,9 @@ When distributing or modifying, comply with CC BY 4.0 and give appropriate credi
 
 ## Official upstream compatibility
 
-Reviewed official Python source: `ndl-lab/ndlocr-lite@d001dad2013ceabb5736ff8d637474e443eb73c2`
-(latest reviewed release: 1.3.1). Models are unchanged from 1.2.1; PARSeq now uses
-the official `height > width * 0.8` rotation condition. This does not imply full
-GUI/PDF/Markdown feature parity. See [the audit and update procedure](docs/ocr_pipeline_compatibility.md).
+The official NDLOCR-Lite 2.0.0 model bundle is available for the CLI, Rust page API
+and browser OCR. See [the v2 evaluation](docs/upstream-v2.md) for per-page accuracy
+and [the upstream audit](docs/ocr_pipeline_compatibility.md) for previous releases.
 
 Fetch pinned models, charset and license notices with:
 
@@ -152,6 +151,17 @@ Fetch pinned models, charset and license notices with:
 python3 tools/fetch_upstream_assets.py models
 python3 tools/fetch_upstream_assets.py models --offline
 ```
+
+To use v2:
+
+```sh
+python3 tools/fetch_upstream_assets.py models --version v2
+cargo run --release --features onnx -- recognize-page --model-set v2 --image page.png
+```
+
+In Rust, use `PageOptions::for_model_set(cli::ModelSet::V2)`. In browser OCR,
+pass `modelSet: 'v2'` to `createRecognizer` and serve the fetched files from
+`modelBaseUrl`. The default model bundle is v1.
 
 Reusable horizontal-line preprocessing is available through
 `pipeline::line_chunks::split_line`; both simple line detectors preserve nearby

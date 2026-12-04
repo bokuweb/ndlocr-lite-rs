@@ -30,3 +30,33 @@ fn duplicated_captions_cannot_select_a_merged_multiline_body() {
     assert_eq!(reason, "deim");
     assert_eq!(actual.len(), 6);
 }
+
+#[test]
+fn confident_distinct_vertical_columns_survive_horizontal_projection() {
+    let image = ndlocr_lite_rs::io::load_rgb_u8(std::path::Path::new(
+        "tests/fixtures/vertical_handwriting/page.png",
+    ))
+    .unwrap();
+    let vertical = |x| Detection {
+        box_xyxy: [x, 20, x + 40, 350],
+        class_index: 1,
+        class_name: "line_main".into(),
+        confidence: 0.8,
+        pred_char_count: 12.0,
+    };
+    let project = |lines| {
+        prepare_page_line_detections(&image.data, image.width, image.height, lines, 220, 25, 45)
+    };
+    let columns = vec![vertical(20), vertical(100), vertical(200)];
+    assert_eq!(project(columns.clone()).1, "deim");
+    assert_eq!(
+        project(vec![vertical(20), vertical(20), vertical(21)]).1,
+        "horizontal_columns",
+    );
+    let mut mixed = columns;
+    mixed.push(Detection {
+        box_xyxy: [20, 10, 300, 30],
+        ..vertical(20)
+    });
+    assert_eq!(project(mixed).1, "horizontal_columns");
+}

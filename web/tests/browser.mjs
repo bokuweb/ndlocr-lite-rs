@@ -32,6 +32,35 @@ try {
   const progress = await page.locator('#progress').textContent();
   for (const model of ['deim-s-', '24x256-', '24x384-', '24x768-']) assert.ok(progress.includes(model));
   assert.equal((progress.match(/Loading /g) || []).length, 4, 'second page must reuse model sessions');
+  const v2 = await page.evaluate(async () => {
+    const {createRecognizer} = await import('../../web/dist/ndlocr.js');
+    const models = [];
+    const recognizer = await createRecognizer({
+      modelBaseUrl: '/models/', modelSet: 'v2', onProgress: message => {
+        if (message.startsWith('Loading ')) models.push(message.slice(8));
+      },
+    });
+    try {
+      const response = await fetch('../../tests/fixtures/vertical_handwriting/page.png');
+      const image = await createImageBitmap(await response.blob());
+      const {width, height} = image;
+      const ctx = new OffscreenCanvas(width, height).getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      image.close();
+      const {data} = ctx.getImageData(0, 0, width, height);
+      const gray = new Uint8Array(width * height);
+      for (let i = 0; i < gray.length; i++) {
+        gray[i] = Math.round((data[4*i] + data[4*i+1] + data[4*i+2]) / 3);
+      }
+      return {models, trace: await recognizer.recognizePage(gray, width, height)};
+    } finally { recognizer.dispose(); }
+  });
+  assert.equal(v2.models.length, 4);
+  assert.ok(v2.models.every(name => name.endsWith('-261124.onnx')));
+  assert.equal(v2.trace.stages.detection.status, 'ok');
+  assert.equal(v2.trace.stages.detection.selection_reason, 'deim');
+  assert.deepEqual(v2.trace.stages.reading_order.map(line => line.is_vertical), Array(6).fill(true));
+  assert.ok(v2.trace.body.includes('蛍の多く飛びちがひたる'));
   await assert.rejects(page.evaluate(async () => {
     const {createRecognizer} = await import('../../web/dist/ndlocr.js');
     const recognizer = await createRecognizer({modelBaseUrl:'/missing-models/', timeoutMs:10000});

@@ -4,6 +4,7 @@ export interface Recognizer {
 }
 export declare function createRecognizer(options: {
   modelBaseUrl: string;
+  modelSet?: 'v1' | 'v2';
   onProgress?: (message: string) => void;
   numThreads?: number;
   timeoutMs?: number;

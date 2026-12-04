@@ -10,11 +10,14 @@ pub const DEFAULT_RECOGNIZE_MODEL50_PATH: &str =
     "models/parseq-ndl-24x384-50-tiny-300epoch-tegaki3-r8data-202604.onnx";
 pub const DEFAULT_CHARSET_PATH: &str = "ndlocr/src/config/NDLmoji.yaml";
 
-const V2_DETECT_MODEL_PATH: &str = "models/deim-s-1024x1024-261124.onnx";
-const V2_RECOGNIZE_MODEL_PATH: &str = "models/parseq-ndl-24x768-100-tiny-153epoch-261124.onnx";
-const V2_RECOGNIZE_MODEL30_PATH: &str = "models/parseq-ndl-24x256-30-tiny-499epoch-261124.onnx";
-const V2_RECOGNIZE_MODEL50_PATH: &str = "models/parseq-ndl-24x384-50-tiny-278epoch-261124.onnx";
-const V2_CHARSET_PATH: &str = "models/NDLmoji.yaml";
+pub(crate) const V2_DETECT_MODEL_PATH: &str = "models/deim-s-1024x1024-261124.onnx";
+pub(crate) const V2_RECOGNIZE_MODEL_PATH: &str =
+    "models/parseq-ndl-24x768-100-tiny-153epoch-261124.onnx";
+pub(crate) const V2_RECOGNIZE_MODEL30_PATH: &str =
+    "models/parseq-ndl-24x256-30-tiny-499epoch-261124.onnx";
+pub(crate) const V2_RECOGNIZE_MODEL50_PATH: &str =
+    "models/parseq-ndl-24x384-50-tiny-278epoch-261124.onnx";
+pub(crate) const V2_CHARSET_PATH: &str = "models/NDLmoji.yaml";
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum ModelSet {

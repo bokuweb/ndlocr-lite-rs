@@ -1,0 +1,9 @@
+{
+  "source_url": "https://raw.githubusercontent.com/ndl-lab/ndlocr-lite/1f3adc7af311af1ce4cbbd4d9089f30781d01313/resource/yokogaki2026-04-24-103617.png",
+  "attribution": "National Diet Library, ndl-lab/ndlocr-lite, CC BY 4.0",
+  "image_modified": false,
+  "truth_method": "Manual visual transcription of the five lines before running OCR. The official OCR output was not used.",
+  "image_sha256": "4a1c63fe4bb36c03b01c024bdc4a831346c8d223e1eadf3f172e0de6b55a706a",
+  "truth_sha256": "96c700d6d46135785adf382ff4659efa757f45d3d7ad7235ba116a7e3d2e283d",
+  "limitations": "Public upstream example with unknown training overlap."
+}

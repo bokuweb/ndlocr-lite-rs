@@ -1,8 +1,9 @@
 /** Browser-only page OCR. Host must provide cross-origin isolation. */
-export async function createRecognizer({ modelBaseUrl, onProgress, numThreads = 2, timeoutMs = 300000 } = {}) {
+export async function createRecognizer({ modelBaseUrl, modelSet = 'v1', onProgress, numThreads = 2, timeoutMs = 300000 } = {}) {
   if (!globalThis.crossOriginIsolated || typeof SharedArrayBuffer === 'undefined') {
     throw new Error('Browser OCR requires crossOriginIsolated (COOP/COEP) and SharedArrayBuffer');
   }
+  if (modelSet !== 'v1' && modelSet !== 'v2') throw new Error('modelSet must be v1 or v2');
   const base = new URL(modelBaseUrl, globalThis.location.href).href;
   const ort = new Worker(new URL('./ort.worker.js', import.meta.url), { type: 'module' });
   let ocr;
@@ -44,7 +45,7 @@ export async function createRecognizer({ modelBaseUrl, onProgress, numThreads = 
   }
   try {
     await request(ort, { type: 'init', port: channel.port1, modelBaseUrl: base, numThreads }, [channel.port1]);
-    await request(ocr, { type: 'init', port: channel.port2, timeoutMs }, [channel.port2]);
+    await request(ocr, { type: 'init', port: channel.port2, timeoutMs, modelSet }, [channel.port2]);
   } catch (error) { shutdown(error); throw error; }
   return {
     recognizePage(gray, width, height) {

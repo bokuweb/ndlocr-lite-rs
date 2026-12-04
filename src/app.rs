@@ -73,6 +73,24 @@ impl Default for PageOptions {
     }
 }
 
+impl PageOptions {
+    /// Start with the page defaults for the selected official model bundle.
+    pub fn for_model_set(model_set: crate::cli::ModelSet) -> Self {
+        use crate::cli::*;
+        match model_set {
+            ModelSet::V1 => Self::default(),
+            ModelSet::V2 => Self {
+                det_model: V2_DETECT_MODEL_PATH.into(),
+                model: V2_RECOGNIZE_MODEL_PATH.into(),
+                model30: V2_RECOGNIZE_MODEL30_PATH.into(),
+                model50: V2_RECOGNIZE_MODEL50_PATH.into(),
+                charset: V2_CHARSET_PATH.into(),
+                ..Self::default()
+            },
+        }
+    }
+}
+
 impl RecognizePageArgs {
     /// The library options equivalent to these CLI arguments.
     pub fn page_options(
@@ -278,6 +296,9 @@ pub fn prepare_page_line_detections(
     threshold50: usize,
 ) -> (Vec<deim::Detection>, &'static str) {
     let columns = crate::pipeline::horizontal_columns::detect(rgb, width, height, threshold);
+    if columns.len() >= 2 && has_distinct_vertical_columns(&detections, width, height) {
+        return (detections, "deim");
+    }
     let bands =
         crate::pipeline::horizontal_columns::page_bands(rgb, width, height, threshold, &columns);
     let uniform_rows = bands
@@ -315,6 +336,48 @@ pub fn prepare_page_line_detections(
         detections_from_bands(bands, threshold30, threshold50),
         reason,
     )
+}
+
+fn has_distinct_vertical_columns(
+    detections: &[deim::Detection],
+    width: usize,
+    height: usize,
+) -> bool {
+    let mut spans = Vec::new();
+    for detection in detections {
+        let [x0, y0, x1, y1] = detection.box_xyxy;
+        if !detection.class_name.starts_with("line_")
+            || !(0.5..=1.0).contains(&detection.confidence)
+            || x0 < 0
+            || y0 < 0
+            || x0 >= x1
+            || y0 >= y1
+            || x1 as usize > width
+            || y1 as usize > height
+        {
+            continue;
+        }
+        let line_width = i64::from(x1 - x0);
+        let line_height = i64::from(y1 - y0);
+        if line_width >= 3 * line_height {
+            return false;
+        }
+        if line_height >= 3 * line_width {
+            spans.push((x0, x1));
+        }
+    }
+
+    // Earliest right edge first gives the maximum number of disjoint spans.
+    spans.sort_unstable_by_key(|&(_, right)| right);
+    let mut last_right = 0;
+    let mut count = 0;
+    for (left, right) in spans {
+        if left >= last_right {
+            last_right = right;
+            count += 1;
+        }
+    }
+    count >= 3
 }
 
 fn competing_horizontal_regions(

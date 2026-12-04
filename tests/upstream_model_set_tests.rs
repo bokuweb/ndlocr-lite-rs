@@ -82,3 +82,68 @@ fn omitted_model_set_uses_the_existing_defaults() {
     );
     assert_eq!(args.charset, Path::new("ndlocr/src/config/NDLmoji.yaml"));
 }
+
+#[test]
+fn library_v2_paths_match_cli_v2_paths() {
+    use ndlocr_lite_rs::{PageOptions, cli::ModelSet};
+
+    let Command::RecognizePage(cli) = Cli::try_parse_from([
+        "ocr",
+        "recognize-page",
+        "--image",
+        "page.png",
+        "--model-set",
+        "v2",
+    ])
+    .unwrap()
+    .command
+    else {
+        panic!("expected recognize-page")
+    };
+    let page = PageOptions::for_model_set(ModelSet::V2);
+    assert_eq!(page.det_model, cli.det_model);
+    assert_eq!(page.model, cli.model);
+    assert_eq!(page.model30, cli.model30);
+    assert_eq!(page.model50, cli.model50);
+    assert_eq!(page.charset, cli.charset);
+}
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_uses_deim_and_recognizes_a_vertical_handwritten_page() {
+    let directory = tempfile::tempdir().unwrap();
+    let trace_path = directory.path().join("trace.json");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_ndlocr-lite-rs"))
+        .args([
+            "recognize-page",
+            "--model-set",
+            "v2",
+            "--image",
+            "tests/fixtures/vertical_handwriting/page.png",
+            "--trace-json",
+        ])
+        .arg(&trace_path)
+        .env("NDLOCR_INTRA_THREADS", "1")
+        .env("NDLOCR_PARSEQ_PARALLELISM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let trace: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(trace_path).unwrap()).unwrap();
+    assert_eq!(trace["stages"]["detection"]["status"], "ok");
+    assert_eq!(trace["stages"]["detection"]["selection_reason"], "deim");
+    let lines = trace["stages"]["reading_order"].as_array().unwrap();
+    assert_eq!(lines.len(), 6);
+    assert!(lines.iter().all(|line| line["is_vertical"] == true));
+    assert!(
+        trace["body"]
+            .as_str()
+            .unwrap()
+            .contains("蛍の多く飛びちがひたる")
+    );
+}
