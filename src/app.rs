@@ -30,6 +30,7 @@ pub struct PageOptions {
     pub binarize_threshold: u8,
     pub min_line_confidence: f32,
     pub enable_cascade: bool,
+    pub enable_tcy: bool,
     pub cascade_threshold_30_to_50: usize,
     pub cascade_threshold_50_to_100: usize,
     pub split_long_lines: bool,
@@ -37,6 +38,7 @@ pub struct PageOptions {
     pub quality_boost: bool,
     pub quality_boost_min_delta: f32,
     pub structure_rules: bool,
+    pub character_inclusion: bool,
     pub post_dict: Option<PostprocessDict>,
     pub rule_pack: Option<RulePack>,
     /// Build the `--trace-json` document in [`PageResult::trace`].
@@ -59,6 +61,7 @@ impl Default for PageOptions {
             binarize_threshold: 220,
             min_line_confidence: 0.30,
             enable_cascade: true,
+            enable_tcy: false,
             cascade_threshold_30_to_50: 25,
             cascade_threshold_50_to_100: 45,
             split_long_lines: true,
@@ -66,9 +69,28 @@ impl Default for PageOptions {
             quality_boost: false,
             quality_boost_min_delta: 0.03,
             structure_rules: true,
+            character_inclusion: false,
             post_dict: None,
             rule_pack: None,
             trace: false,
+        }
+    }
+}
+
+impl PageOptions {
+    /// Start with the page defaults for the selected official model bundle.
+    pub fn for_model_set(model_set: crate::cli::ModelSet) -> Self {
+        use crate::cli::*;
+        match model_set {
+            ModelSet::V1 => Self::default(),
+            ModelSet::V2 => Self {
+                det_model: V2_DETECT_MODEL_PATH.into(),
+                model: V2_RECOGNIZE_MODEL_PATH.into(),
+                model30: V2_RECOGNIZE_MODEL30_PATH.into(),
+                model50: V2_RECOGNIZE_MODEL50_PATH.into(),
+                charset: V2_CHARSET_PATH.into(),
+                ..Self::default()
+            },
         }
     }
 }
@@ -93,6 +115,7 @@ impl RecognizePageArgs {
             binarize_threshold: self.binarize_threshold,
             min_line_confidence: self.min_line_confidence,
             enable_cascade: self.enable_cascade,
+            enable_tcy: self.enable_tcy,
             cascade_threshold_30_to_50: self.cascade_threshold_30_to_50,
             cascade_threshold_50_to_100: self.cascade_threshold_50_to_100,
             split_long_lines: self.split_long_lines,
@@ -100,6 +123,7 @@ impl RecognizePageArgs {
             quality_boost: self.quality_boost,
             quality_boost_min_delta: self.quality_boost_min_delta,
             structure_rules: self.structure_rules,
+            character_inclusion: self.character_inclusion,
             post_dict,
             rule_pack,
             trace: self.trace_json.is_some(),
@@ -278,6 +302,9 @@ pub fn prepare_page_line_detections(
     threshold50: usize,
 ) -> (Vec<deim::Detection>, &'static str) {
     let columns = crate::pipeline::horizontal_columns::detect(rgb, width, height, threshold);
+    if columns.len() >= 2 && has_distinct_vertical_columns(&detections, width, height) {
+        return (detections, "deim");
+    }
     let bands =
         crate::pipeline::horizontal_columns::page_bands(rgb, width, height, threshold, &columns);
     let uniform_rows = bands
@@ -315,6 +342,48 @@ pub fn prepare_page_line_detections(
         detections_from_bands(bands, threshold30, threshold50),
         reason,
     )
+}
+
+fn has_distinct_vertical_columns(
+    detections: &[deim::Detection],
+    width: usize,
+    height: usize,
+) -> bool {
+    let mut spans = Vec::new();
+    for detection in detections {
+        let [x0, y0, x1, y1] = detection.box_xyxy;
+        if !detection.class_name.starts_with("line_")
+            || !(0.5..=1.0).contains(&detection.confidence)
+            || x0 < 0
+            || y0 < 0
+            || x0 >= x1
+            || y0 >= y1
+            || x1 as usize > width
+            || y1 as usize > height
+        {
+            continue;
+        }
+        let line_width = i64::from(x1 - x0);
+        let line_height = i64::from(y1 - y0);
+        if line_width >= 3 * line_height {
+            return false;
+        }
+        if line_height >= 3 * line_width {
+            spans.push((x0, x1));
+        }
+    }
+
+    // Earliest right edge first gives the maximum number of disjoint spans.
+    spans.sort_unstable_by_key(|&(_, right)| right);
+    let mut last_right = 0;
+    let mut count = 0;
+    for (left, right) in spans {
+        if left >= last_right {
+            last_right = right;
+            count += 1;
+        }
+    }
+    count >= 3
 }
 
 fn competing_horizontal_regions(
@@ -473,10 +542,57 @@ impl CachedPageRecognizer {
         let isolated = crate::infer::dense_line_recovery::isolated_recovery_regions(&bounds);
         for ((line, result), isolated) in crops.iter().zip(recognized.iter_mut()).zip(isolated) {
             if options.enable_cascade
-                && self.pool30.is_some()
+                && isolated
+                && normalize_pred_char_bucket(line.pred_char_count) == 2.0
+                && let Some(pool50) = self.pool50.as_ref()
+                && let Some(recovered) =
+                    crate::infer::dense_line_recovery::recover_wide_ascii_prefix(
+                        result,
+                        line.crop.width,
+                        line.crop.height,
+                        pool50.input_dimensions(),
+                        || {
+                            self.pool100.recognize_horizontal_rgb_u8(
+                                &line.crop.data,
+                                line.crop.width,
+                                line.crop.height,
+                            )
+                        },
+                    )
+            {
+                *result = recovered;
+            }
+            if options.enable_cascade
                 && normalize_pred_char_bucket(line.pred_char_count) == 3.0
+                && let Some(pool30) = self.pool30.as_ref()
                 && let Some(pool50) = self.pool50.as_ref()
             {
+                if isolated
+                    && !line.is_vertical
+                    && let Some(recovered) =
+                        crate::infer::dense_line_recovery::recover_short_kana_prefix(
+                            result,
+                            line.crop.width,
+                            line.crop.height,
+                            pool30.input_dimensions(),
+                            || {
+                                pool50.recognize_horizontal_rgb_u8(
+                                    &line.crop.data,
+                                    line.crop.width,
+                                    line.crop.height,
+                                )
+                            },
+                            || {
+                                self.pool100.recognize_horizontal_rgb_u8(
+                                    &line.crop.data,
+                                    line.crop.width,
+                                    line.crop.height,
+                                )
+                            },
+                        )
+                {
+                    *result = recovered;
+                }
                 *result = crate::infer::short_line_order::check_short_line_order(
                     result.clone(),
                     line.crop.width,
@@ -522,6 +638,52 @@ impl CachedPageRecognizer {
                         self.pool100.input_dimensions(),
                         |rgb, w, h| self.pool100.recognize_horizontal_rgb_u8(rgb, w, h),
                     )
+            {
+                *result = recovered;
+            }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
+                && normalize_pred_char_bucket(line.pred_char_count) == 2.0
+                && let Some(pool50) = self.pool50.as_ref()
+                && let Some(rechecked) =
+                    crate::infer::dense_line_recovery::recheck_compressed_horizontal(
+                        result,
+                        line.crop.width,
+                        line.crop.height,
+                        pool50.input_dimensions(),
+                        || {
+                            self.pool100.recognize_horizontal_rgb_u8(
+                                &line.crop.data,
+                                line.crop.width,
+                                line.crop.height,
+                            )
+                        },
+                    )
+            {
+                *result = rechecked;
+            }
+            if options.enable_tcy
+                && isolated
+                && line.is_vertical
+                && let Some(recovered) = crate::infer::tate_chu_yoko::recover(
+                    result,
+                    &line.crop.data,
+                    line.crop.width,
+                    line.crop.height,
+                    options.binarize_threshold,
+                    |crop, orientation| match orientation {
+                        parseq::ParseqOrientation::Horizontal => self
+                            .pool30
+                            .as_ref()
+                            .unwrap_or(&self.pool100)
+                            .recognize_horizontal_rgb_u8(&crop.data, crop.width, crop.height),
+                        parseq::ParseqOrientation::Auto => {
+                            self.pool100
+                                .recognize_rgb_u8(&crop.data, crop.width, crop.height)
+                        }
+                    },
+                )
             {
                 *result = recovered;
             }
@@ -815,7 +977,9 @@ pub fn recognize_page_rgb_u8(
             "use_deim_detection": options.use_deim_detection,
             "binarize_threshold": options.binarize_threshold,
             "quality_boost": options.quality_boost,
+            "enable_tcy": options.enable_tcy,
             "structure_rules": options.structure_rules,
+            "character_inclusion": options.character_inclusion,
         })
     });
     let mut detection_status = "disabled".to_string();
@@ -1142,6 +1306,11 @@ pub fn recognize_page_rgb_u8(
     if let Some(pack) = options.rule_pack.as_ref() {
         lines = pack.apply(&lines);
     }
+    if options.character_inclusion {
+        for line in &mut lines {
+            *line = crate::output::character_inclusion::apply_character_inclusion(line);
+        }
+    }
     let body = lines.join("\n");
     let trace = trace.finish(&body);
     Ok(PageResult { lines, body, trace })
@@ -1175,6 +1344,11 @@ pub fn run_cli(cli: Cli) -> Result<()> {
         }
         Command::Recognize(args) => {
             let text = parseq::recognize_image(&args.model, &args.image, &args.charset)?;
+            let text = if args.character_inclusion {
+                crate::output::character_inclusion::apply_character_inclusion(&text)
+            } else {
+                text
+            };
             println!("{text}");
         }
         Command::RecognizePage(args) => {

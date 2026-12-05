@@ -66,22 +66,29 @@ pub(super) fn covered_by_two_lines(
         [s[0] - pad, s[1] - pad, s[2] + pad, s[3] + pad]
     });
     let mut has_ink = false;
+    let mut white_outside = 0usize;
+    let mut pale_outside = 0usize;
     for y in b[1]..b[3] {
         for x in b[0]..b[2] {
             let i = (y as usize * width + x as usize) * 3;
-            if rgb[i..i + 3] == [255; 3] {
-                continue;
-            }
-            has_ink = true;
-            if !padded
+            let pixel = &rgb[i..i + 3];
+            let ink = pixel.iter().map(|&channel| u16::from(channel)).sum::<u16>() < 220 * 3;
+            if padded
                 .iter()
                 .any(|s| x >= s[0] && x < s[2] && y >= s[1] && y < s[3])
             {
+                has_ink |= ink;
+            } else if ink {
                 return false;
+            } else if pixel == [255; 3] {
+                white_outside += 1;
+            } else {
+                pale_outside += 1;
             }
         }
     }
-    has_ink
+    // Sparse light marks on an otherwise white gutter may be separate content.
+    has_ink && (pale_outside == 0 || white_outside <= pale_outside / 3)
 }
 
 /// 支持行の95%以上が候補内にあり、隣接する別領域を根拠にしない。

@@ -43,9 +43,11 @@ def main():
     """マニフェスト全体を取得し、オフライン時は再検証だけを実行する。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--version", choices=("v1", "v2"), default="v1")
     parser.add_argument("--offline", action="store_true")
     args = parser.parse_args()
-    manifest = json.loads((Path(__file__).resolve().parents[1] / "docs/upstream-assets.json").read_text())
+    name = "upstream-assets-v2.json" if args.version == "v2" else "upstream-assets.json"
+    manifest = json.loads((Path(__file__).resolve().parents[1] / "docs" / name).read_text())
     for asset in manifest["assets"]:
         fetch_asset(asset, args.directory, args.offline)
         print(f"verified {asset['name']}")

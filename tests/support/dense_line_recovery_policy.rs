@@ -334,3 +334,78 @@ fn empty_and_sixteen_character_prefixes_can_be_recovered() {
         );
     }
 }
+
+#[test]
+fn wider_ascii_retry_keeps_existing_characters_and_demands_a_supported_tail() {
+    let base = RecognizeResult {
+        text: "abcdefghijk_lmnop".into(),
+        mean_confidence: 0.99,
+    };
+    let try_retry = |width, text: &str, confidence| {
+        recover_wide_ascii_prefix(&base, width, 24, (384, 24), || {
+            Ok(RecognizeResult {
+                text: text.into(),
+                mean_confidence: confidence,
+            })
+        })
+    };
+    assert!(try_retry(576, "abcdefgh.ijk_lmnop12345678", 0.95).is_some());
+    assert!(try_retry(575, "abcdefgh.ijk_lmnop12345678", 0.99).is_none());
+    assert!(try_retry(576, "abcdefgh.ijk_lmnop1234567", 0.99).is_none());
+    assert!(try_retry(576, "abcdefgh.ijklmnop12345678", 0.99).is_none());
+    assert!(try_retry(576, "Abcdefgh.ijk_lmnop12345678", 0.99).is_none());
+    assert!(try_retry(576, "abcdefgh.ijk_lmnop12345678", 0.94).is_none());
+}
+
+#[test]
+fn kana_retry_requires_two_agreeing_prefix_extensions() {
+    let base = rec("あかさたな", 0.99);
+    let a = "あかさたなはまやらわかきく";
+    let b = "あかさたなはまやらわかきけ";
+    let recover = |width, a, b| {
+        recover_short_kana_prefix(
+            &base,
+            width,
+            24,
+            (256, 24),
+            || Ok(rec(a, 0.97)),
+            || Ok(rec(b, 0.96)),
+        )
+    };
+    assert_eq!(recover(192, a, b).unwrap().text, a);
+    assert!(recover(191, a, b).is_none());
+    assert!(recover(192, a, "あかさたなはまやらわかき").is_none());
+    assert!(recover(192, a, "あかさたなはまやとものくれ").is_none());
+    assert!(recover(192, a, "あかさたにほまやらわかきく").is_none());
+}
+
+#[test]
+fn compressed_line_retry_selects_only_a_local_high_confidence_change() {
+    let base = rec(
+        "資料の編集手順では入力欄を確認してからアクセシピリティ要件を定めます。",
+        0.993,
+    );
+    let good = "資料の編集手順では入力欄を確認してからアクセシビリティ要件を定めます。";
+    assert_eq!(
+        recheck_compressed_horizontal(&base, 768, 24, (384, 24), || Ok(rec(good, 0.999)))
+            .unwrap()
+            .text,
+        good
+    );
+    for (width, text, confidence) in [
+        (767, good, 0.999),
+        (768, good, 0.995),
+        (
+            768,
+            "資料の編集手順では検索方法を根本から変更して利用者向けに報告します。",
+            0.999,
+        ),
+    ] {
+        assert!(
+            recheck_compressed_horizontal(&base, width, 24, (384, 24), || Ok(rec(
+                text, confidence
+            )))
+            .is_none()
+        );
+    }
+}

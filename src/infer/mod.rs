@@ -31,6 +31,9 @@ pub(crate) mod short_line_order;
 pub(crate) mod dense_line_recovery;
 
 #[cfg(any(feature = "inference", test))]
+pub(crate) mod tate_chu_yoko;
+
+#[cfg(any(feature = "inference", test))]
 pub(crate) mod band_line_recovery;
 
 pub(crate) mod visible_repetitions;

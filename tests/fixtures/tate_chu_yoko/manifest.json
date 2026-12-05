@@ -1,0 +1,194 @@
+[
+  {
+    "name": "gothic-00",
+    "kind": "tcy",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 51,
+    "image_sha256": "3da6da7f5f6748551457e2ac43f0034902d37a34259860da3461c513cd0d6239",
+    "truth_sha256": "7381d5e8791862cd6b7794e5c1a6bcf3a544ddee10f9e1c59c6ac443c80df568"
+  },
+  {
+    "name": "gothic-01",
+    "kind": "tcy",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 44,
+    "image_sha256": "11ab16e067b22d8cad64579b814f44ef7f414a4259c1f19996a902bc6241eda2",
+    "truth_sha256": "f7326780bfb473422ab201259db57260d391cd09a1e0dea736646f905372bca5"
+  },
+  {
+    "name": "gothic-02",
+    "kind": "tcy",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 51,
+    "image_sha256": "5e87820933ef277c41f38975c8d81c5acd3a6f81c956ec12f6667e560384854a",
+    "truth_sha256": "50822c4acdc9780ab363b78eec29e58318622911c1343f9e82ea964b170601e1"
+  },
+  {
+    "name": "gothic-03",
+    "kind": "tcy",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 44,
+    "image_sha256": "c32b016bbcebeedda50a10379ea5fe7a9aa9ada2284734d1921adf6c44907414",
+    "truth_sha256": "14d6e9ff2d0e580be828e80847a5f265dfac0c6a8fd05c9a87ad9682f3761260"
+  },
+  {
+    "name": "gothic-04",
+    "kind": "tcy",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 51,
+    "image_sha256": "7db5d0203b87ec7438edccc0a6ed5f361e3ff4ddde14f1d62f99e7e4bae3d724",
+    "truth_sha256": "9f844527851f92753e12415b5d40dd220b6b73e7269ee3e1f746a9e6df04ac32"
+  },
+  {
+    "name": "gothic-05",
+    "kind": "tcy",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 44,
+    "image_sha256": "f41127fd19f3592619a7458fdedffaa053d2e94aef4f8caccf3755904b93d51d",
+    "truth_sha256": "f89a2238603132e48ccec5fe465201151695b540675adc76b481e7c6e6b2c1eb"
+  },
+  {
+    "name": "gothic-06",
+    "kind": "tcy",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 51,
+    "image_sha256": "e49056e0b779569d8b2863a8ecfc0a7db736afc425eccb719f577e4502248020",
+    "truth_sha256": "8bff8a7cd47c95a743b35efc380ba5bd63d1915f234e65ada1515f8c61b3b1cc"
+  },
+  {
+    "name": "gothic-07",
+    "kind": "tcy",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 44,
+    "image_sha256": "133fc4747cf0758ce9bde2375bd2db1e2ea3ce31bdf2b060579a881bbbecfcb3",
+    "truth_sha256": "cd10989ec0dc2e2cd8bddf0c52857c47bca74db951651524a633d8749d0d07b7"
+  },
+  {
+    "name": "gothic-08",
+    "kind": "tcy",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 51,
+    "image_sha256": "27e262c886a1e4c90d921853a50cbaee9ffece71991ff669f470db7283c84af2",
+    "truth_sha256": "c53c8dcc1929f4cff29cd1c624e5256d7a19ea18b9323f84d4c0abb367099228"
+  },
+  {
+    "name": "gothic-09",
+    "kind": "control",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 44,
+    "image_sha256": "2a7a11370d7ebf2f55a79d7b4706b79d0bced954ba7db3efe7fd245d198bf7fc",
+    "truth_sha256": "c52c474c819c3ca786083b62265c2071bf7ea13d22a2a495f474c89548e08480"
+  },
+  {
+    "name": "gothic-10",
+    "kind": "control",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 51,
+    "image_sha256": "56dc3ddc74445ee0ed277aa88c18366b8cae91f0f06936a7427589f097bd792d",
+    "truth_sha256": "527f30aa2e0467c30dd678e1b8c40bfa620e51faed89f128361de265aa7a77b4"
+  },
+  {
+    "name": "gothic-11",
+    "kind": "control",
+    "font": "NotoSansJP-VariableFont_wght.ttf",
+    "size": 44,
+    "image_sha256": "a1117d3a825fc19662bcec6e274d67c90b1119a796a3beafaf051ad6f27a353e",
+    "truth_sha256": "5c3d028a348923675db4d665df2864032238ec74c79440f00cd1ee2f34f57806"
+  },
+  {
+    "name": "mincho-00",
+    "kind": "tcy",
+    "font": "YuMincho.ttc",
+    "size": 44,
+    "image_sha256": "f7aa5ac043cbf7d7c61fbc376b09a37803eb1630c2061b253b1b0eb5fadd0aa5",
+    "truth_sha256": "7381d5e8791862cd6b7794e5c1a6bcf3a544ddee10f9e1c59c6ac443c80df568"
+  },
+  {
+    "name": "mincho-01",
+    "kind": "tcy",
+    "font": "YuMincho.ttc",
+    "size": 51,
+    "image_sha256": "a261306655f6422bab35d7737a5194f2fbe3245c60c2481c463371f9f70d5b36",
+    "truth_sha256": "f7326780bfb473422ab201259db57260d391cd09a1e0dea736646f905372bca5"
+  },
+  {
+    "name": "mincho-02",
+    "kind": "tcy",
+    "font": "YuMincho.ttc",
+    "size": 44,
+    "image_sha256": "c1e64ad221fc512f5b64da8a3b8fe52d9f798d28de6ca70b0ba55b33578d9f54",
+    "truth_sha256": "50822c4acdc9780ab363b78eec29e58318622911c1343f9e82ea964b170601e1"
+  },
+  {
+    "name": "mincho-03",
+    "kind": "tcy",
+    "font": "YuMincho.ttc",
+    "size": 51,
+    "image_sha256": "4439cd3f61feff9c0030421e5df612c1a1147e28a74843f8a3a25fc8b71f45de",
+    "truth_sha256": "14d6e9ff2d0e580be828e80847a5f265dfac0c6a8fd05c9a87ad9682f3761260"
+  },
+  {
+    "name": "mincho-04",
+    "kind": "tcy",
+    "font": "YuMincho.ttc",
+    "size": 44,
+    "image_sha256": "1c8d8d18ad048b322f47c4e56e3a0e6efa91020471af57e7bf62e72bd59e0f54",
+    "truth_sha256": "9f844527851f92753e12415b5d40dd220b6b73e7269ee3e1f746a9e6df04ac32"
+  },
+  {
+    "name": "mincho-05",
+    "kind": "tcy",
+    "font": "YuMincho.ttc",
+    "size": 51,
+    "image_sha256": "8382e872ec8b27e336256392477113c244fce2c0465975fa72b40e67ddef81f4",
+    "truth_sha256": "f89a2238603132e48ccec5fe465201151695b540675adc76b481e7c6e6b2c1eb"
+  },
+  {
+    "name": "mincho-06",
+    "kind": "tcy",
+    "font": "YuMincho.ttc",
+    "size": 44,
+    "image_sha256": "eb05c94058b4648af32fbbe7d6b6ce129b04d12ded89a61169dc37e4ffcdfcec",
+    "truth_sha256": "8bff8a7cd47c95a743b35efc380ba5bd63d1915f234e65ada1515f8c61b3b1cc"
+  },
+  {
+    "name": "mincho-07",
+    "kind": "tcy",
+    "font": "YuMincho.ttc",
+    "size": 51,
+    "image_sha256": "8945ee7723aeb394613912a027f24e246fb230f1ae04902a07c3957be7df2e02",
+    "truth_sha256": "cd10989ec0dc2e2cd8bddf0c52857c47bca74db951651524a633d8749d0d07b7"
+  },
+  {
+    "name": "mincho-08",
+    "kind": "tcy",
+    "font": "YuMincho.ttc",
+    "size": 44,
+    "image_sha256": "0b9ab427b64d1850d378120016dcc09eae072b850f5844f89d00f9398e31d496",
+    "truth_sha256": "c53c8dcc1929f4cff29cd1c624e5256d7a19ea18b9323f84d4c0abb367099228"
+  },
+  {
+    "name": "mincho-09",
+    "kind": "control",
+    "font": "YuMincho.ttc",
+    "size": 51,
+    "image_sha256": "4a153fec953261f3232f090fd28a6d823810666659411706d74230db1b82dae2",
+    "truth_sha256": "c52c474c819c3ca786083b62265c2071bf7ea13d22a2a495f474c89548e08480"
+  },
+  {
+    "name": "mincho-10",
+    "kind": "control",
+    "font": "YuMincho.ttc",
+    "size": 44,
+    "image_sha256": "6bac573e54585d83049cd06817e5ab4a35ed23370cf07584bca0b9fb3ef8ad63",
+    "truth_sha256": "527f30aa2e0467c30dd678e1b8c40bfa620e51faed89f128361de265aa7a77b4"
+  },
+  {
+    "name": "mincho-11",
+    "kind": "control",
+    "font": "YuMincho.ttc",
+    "size": 51,
+    "image_sha256": "3bcdc454e75afb7f806e2b2d649aea20ab217b504c7e7a0c3bf30d65c0862229",
+    "truth_sha256": "5c3d028a348923675db4d665df2864032238ec74c79440f00cd1ee2f34f57806"
+  }
+]

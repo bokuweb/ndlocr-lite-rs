@@ -1,6 +1,17 @@
 # Local Model Layout
 
-`ndlocr-lite-rs` can use locally bundled ONNX models by default.
+`ndlocr-lite-rs` uses local ONNX models. To fetch the official 2.0.0 bundle,
+including the charset and license notices, run:
+
+```bash
+python3 tools/fetch_upstream_assets.py models --version v2
+python3 tools/fetch_upstream_assets.py models --version v2 --offline
+```
+
+Select it with `--model-set v2` on `detect`, `recognize` or `recognize-page`.
+Explicit model and charset arguments take precedence.
+
+## Default v1 bundle
 
 Place model files under `models/` with these names:
 

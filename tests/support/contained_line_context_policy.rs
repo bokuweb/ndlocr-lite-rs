@@ -241,3 +241,27 @@ fn baseline_gap_quantity_and_invalid_box_boundaries_are_explicit() {
         assert_eq!(select_contexts(&rows, (256, 24)), [0, 1, 2, 3]);
     }
 }
+
+#[test]
+fn a_confirmed_edge_fragment_is_emitted_only_once() {
+    let full = ScoredRegion {
+        bounds: [122, 194, 1769, 237],
+        text: "長い行の先頭と末尾にある断片の重複",
+        mean_confidence: 0.999,
+    };
+    let fragment = |bounds, text, mean_confidence| ScoredRegion {
+        bounds,
+        text,
+        mean_confidence,
+    };
+    let input = [
+        full,
+        fragment([121, 201, 234, 237], "長い行", 0.998),
+        fragment([1657, 201, 1769, 237], "の重複", 0.998),
+        fragment([121, 202, 234, 237], "違う行", 0.998),
+        fragment([121, 210, 234, 249], "長い行", 0.998),
+        fragment([600, 201, 713, 237], "長い行", 0.998),
+        fragment([121, 201, 234, 237], "長い行", 0.9),
+    ];
+    assert_eq!(select_contexts(&input, (256, 24)), [0, 3, 4, 5, 6]);
+}
