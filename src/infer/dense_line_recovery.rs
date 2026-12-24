@@ -15,18 +15,21 @@ pub(crate) fn recheck_compressed_horizontal(
         || input_height == 0
         || width as u128 * (input_height as u128)
             < (height as u128 * input_width as u128).checked_mul(2)?
-        || !(0.95..=0.996).contains(&base.mean_confidence)
+        || !(0.95..=0.997).contains(&base.mean_confidence)
     {
         return None;
     }
     let original: Vec<_> = base.text.chars().filter(|c| !c.is_whitespace()).collect();
-    if original.len() < 24 {
+    if original.len() < 24
+        || (base.mean_confidence > 0.996
+            && !original
+                .iter()
+                .any(|&c| "ばびぶべぼバビブベボぱぴぷぺぽパピプペポ".contains(c)))
+    {
         return None;
     }
     let candidate = recognize().ok()?;
-    if !(0.99..=1.0).contains(&candidate.mean_confidence)
-        || candidate.mean_confidence - base.mean_confidence < 0.004
-    {
+    if !(0.99..=1.0).contains(&candidate.mean_confidence) {
         return None;
     }
     let alternative: Vec<_> = candidate
@@ -35,6 +38,16 @@ pub(crate) fn recheck_compressed_horizontal(
         .filter(|c| !c.is_whitespace())
         .collect();
     if original == alternative {
+        return None;
+    }
+    let gain = candidate.mean_confidence - base.mean_confidence;
+    if candidate.mean_confidence >= 0.999
+        && gain >= 0.002
+        && same_kana_with_corrected_marks(&original, &alternative)
+    {
+        return Some(candidate);
+    }
+    if base.mean_confidence > 0.996 || gain < 0.004 {
         return None;
     }
     let prefix = original
@@ -49,6 +62,41 @@ pub(crate) fn recheck_compressed_horizontal(
         .take_while(|(a, b)| a == b)
         .count();
     (original.len().max(alternative.len()) - prefix - suffix <= 3).then_some(candidate)
+}
+
+// Permit one dakuten/handakuten change, optionally alongside repair of
+// a mismatched closing quote in a single quoted passage.
+fn same_kana_with_corrected_marks(original: &[char], alternative: &[char]) -> bool {
+    if original.len() != alternative.len() {
+        return false;
+    }
+    let mut changed = false;
+    for (&a, &b) in original.iter().zip(alternative) {
+        if a == b {
+            continue;
+        }
+        if !changed
+            && "ばびぶべぼバビブベボ"
+                .chars()
+                .zip("ぱぴぷぺぽパピプペポ".chars())
+                .any(|pair| pair == (a, b) || pair == (b, a))
+        {
+            changed = true;
+            continue;
+        }
+        if !matches!(
+            (original.first(), a, b),
+            (Some('「'), '』', '」') | (Some('『'), '」', '』')
+        ) || original
+            .iter()
+            .filter(|c| matches!(c, '「' | '」' | '『' | '』'))
+            .count()
+            != 2
+        {
+            return false;
+        }
+    }
+    changed
 }
 
 /// Use a larger model's extension only when both models read near-identical kana.

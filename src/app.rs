@@ -31,6 +31,7 @@ pub struct PageOptions {
     pub min_line_confidence: f32,
     pub enable_cascade: bool,
     pub enable_tcy: bool,
+    pub restore_digit_width: bool,
     pub cascade_threshold_30_to_50: usize,
     pub cascade_threshold_50_to_100: usize,
     pub split_long_lines: bool,
@@ -62,6 +63,7 @@ impl Default for PageOptions {
             min_line_confidence: 0.30,
             enable_cascade: true,
             enable_tcy: false,
+            restore_digit_width: false,
             cascade_threshold_30_to_50: 25,
             cascade_threshold_50_to_100: 45,
             split_long_lines: true,
@@ -116,6 +118,7 @@ impl RecognizePageArgs {
             min_line_confidence: self.min_line_confidence,
             enable_cascade: self.enable_cascade,
             enable_tcy: self.enable_tcy,
+            restore_digit_width: self.restore_digit_width,
             cascade_threshold_30_to_50: self.cascade_threshold_30_to_50,
             cascade_threshold_50_to_100: self.cascade_threshold_50_to_100,
             split_long_lines: self.split_long_lines,
@@ -663,6 +666,16 @@ impl CachedPageRecognizer {
             {
                 *result = rechecked;
             }
+            if options.restore_digit_width
+                && !line.is_vertical
+                && let Some(text) = crate::infer::digit_width::restore(
+                    &result.text,
+                    &line.crop,
+                    options.binarize_threshold,
+                )
+            {
+                result.text = text;
+            }
             if options.enable_tcy
                 && isolated
                 && line.is_vertical
@@ -978,6 +991,7 @@ pub fn recognize_page_rgb_u8(
             "binarize_threshold": options.binarize_threshold,
             "quality_boost": options.quality_boost,
             "enable_tcy": options.enable_tcy,
+            "restore_digit_width": options.restore_digit_width,
             "structure_rules": options.structure_rules,
             "character_inclusion": options.character_inclusion,
         })

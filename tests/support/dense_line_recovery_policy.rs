@@ -409,3 +409,20 @@ fn compressed_line_retry_selects_only_a_local_high_confidence_change() {
         );
     }
 }
+
+#[test]
+fn compressed_kana_retry_requires_same_base_and_strong_support() {
+    let original = "「会場のロピースペースを利用する場合の注意事項』をお読みください。";
+    let retry = |text: &str, score| {
+        recheck_compressed_horizontal(&rec(original, 0.9965), 900, 24, (384, 24), || {
+            Ok(rec(text, score))
+        })
+    };
+    let corrected = original.replace('ピ', "ビ").replace('』', "」");
+    assert!(retry(&corrected, 0.9995).is_some());
+    assert!(retry(&original.replace('ピ', "ビ"), 0.9995).is_some());
+    assert!(retry(&corrected, 0.998).is_none());
+    assert!(retry(&corrected.replace('ビ', "ミ"), 0.9995).is_none());
+    assert!(retry(&corrected.replace('場', "議"), 0.9995).is_none());
+    assert!(retry(&corrected.replace('」', "）"), 0.9995).is_none());
+}
