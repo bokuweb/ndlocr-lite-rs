@@ -37,32 +37,43 @@ pub(crate) fn recover(
             _ => blocks.push((y, y + 1)),
         }
     }
-    let mut candidates = blocks.windows(3).filter(|window| {
-        let (start, end) = window[1];
-        let glyph_height = end - start;
-        if glyph_height < (width / 8).max(3) || glyph_height * 4 > width * 3 {
-            return false;
-        }
-        let mut counts = vec![0usize; width];
-        for row in rgb[start * width * 3..end * width * 3].chunks_exact(width * 3) {
-            for (count, pixel) in counts.iter_mut().zip(row.chunks_exact(3)) {
-                *count += usize::from(ink(pixel));
+    let candidates = |keep_thin: bool| {
+        blocks.windows(3).filter(move |window| {
+            let (start, end) = window[1];
+            let glyph_height = end - start;
+            if glyph_height < (width / 8).max(3) || glyph_height * 4 > width * 3 {
+                return false;
             }
-        }
-        let minimum = counts.iter().copied().max().unwrap_or_default() / 10;
-        let mut previously_occupied = false;
-        let mut components = 0;
-        for count in counts {
-            let occupied = count > minimum;
-            components += usize::from(occupied && !previously_occupied);
-            previously_occupied = occupied;
-        }
-        (2..=4).contains(&components)
-    });
-    let [(_, preceding_end), (start, end), (following_start, _)] = *candidates.next()? else {
+            let mut counts = vec![0usize; width];
+            for row in rgb[start * width * 3..end * width * 3].chunks_exact(width * 3) {
+                for (count, pixel) in counts.iter_mut().zip(row.chunks_exact(3)) {
+                    *count += usize::from(ink(pixel));
+                }
+            }
+            let minimum = if keep_thin {
+                0
+            } else {
+                counts.iter().copied().max().unwrap_or_default() / 10
+            };
+            let mut previously_occupied = false;
+            let mut components = 0;
+            for count in counts {
+                let occupied = count > minimum;
+                components += usize::from(occupied && !previously_occupied);
+                previously_occupied = occupied;
+            }
+            (2..=4).contains(&components)
+        })
+    };
+    // Retry without dropping thin strokes only if the usual projection found nothing.
+    let mut candidates_iter = candidates(false).peekable();
+    if candidates_iter.peek().is_none() {
+        candidates_iter = candidates(true).peekable();
+    }
+    let [(_, preceding_end), (start, end), (following_start, _)] = *candidates_iter.next()? else {
         return None;
     };
-    if candidates.next().is_some() {
+    if candidates_iter.next().is_some() {
         return None;
     }
     let top = start - (start - preceding_end) / 2;
@@ -74,12 +85,31 @@ pub(crate) fn recover(
         let crop = crop_rgb_u8(rgb, width, height, BBox::new(0, y0, width, y1)).ok()?;
         recognize(&crop, orientation).ok()
     };
-    let middle = read(top, bottom, Read::Horizontal)?;
-    if !(0.95..=1.0).contains(&middle.mean_confidence)
-        || !(2..=4).contains(&middle.text.len())
-        || !middle.text.bytes().all(|b| b.is_ascii_alphanumeric())
-    {
+    let alphanumeric = |text: &str| {
+        (2..=4).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric())
+    };
+    let mut middle = read(top, bottom, Read::Horizontal)?;
+    if !(0.0..=1.0).contains(&middle.mean_confidence) || !alphanumeric(&middle.text) {
         return None;
+    }
+    let mut disputed = false;
+    if middle.mean_confidence < 0.95 {
+        let tight = read(start, end, Read::Horizontal)?;
+        if !(0.98..=1.0).contains(&tight.mean_confidence) || !alphanumeric(&tight.text) {
+            return None;
+        }
+        disputed = tight.text != middle.text;
+        if disputed {
+            let pad = ((end - start) / 10)
+                .max(1)
+                .min(start - top)
+                .min(bottom - end);
+            let check = read(start - pad, end + pad, Read::ConfirmHorizontal)?;
+            if check.text != tight.text || !(0.98..=1.0).contains(&check.mean_confidence) {
+                return None;
+            }
+        }
+        middle = tight;
     }
     let before = read(0, top, Read::Vertical)?;
     let after = read(bottom, height, Read::Vertical)?;
@@ -92,7 +122,7 @@ pub(crate) fn recover(
     if base.text == before.text {
         // No suffix in the original to anchor the split. Require a second
         // recognizer to agree on both missing parts before extending the line.
-        if before.mean_confidence < 0.95 || after.mean_confidence < 0.95 {
+        if disputed || before.mean_confidence < 0.95 || after.mean_confidence < 0.95 {
             return None;
         }
         for (start, end, pass, expected) in [
@@ -302,6 +332,95 @@ mod tests {
         );
         assert_eq!(result.unwrap().text, "案内12月号");
         assert_eq!(calls, [Read::Horizontal, Read::Vertical, Read::Vertical]);
+    }
+
+    #[test]
+    fn narrow_crop_needs_high_confidence_and_corroboration() {
+        for (retry, score, accept) in [("X3", 0.99, true), ("Y3", 0.99, false), ("X3", 0.97, false)]
+        {
+            let mut calls = 0;
+            let result = recover(
+                &rec("案内記号", 0.99),
+                &column(),
+                40,
+                120,
+                220,
+                |crop, pass| {
+                    calls += 1;
+                    Ok(match calls {
+                        1 => rec("X3", 0.75),
+                        2 => {
+                            assert_eq!(pass, Read::Horizontal);
+                            assert_eq!(crop.height, 20);
+                            rec(retry, score)
+                        }
+                        3 => rec("案内", 0.99),
+                        _ => rec("記号", 0.99),
+                    })
+                },
+            );
+            assert_eq!(
+                result.map(|r| r.text),
+                accept.then(|| "案内X3記号".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn disagreement_requires_an_independent_read_with_a_small_margin() {
+        for (confirmed, score, expected) in
+            [("A7", 0.99, true), ("AB", 0.99, false), ("A7", 0.96, false)]
+        {
+            let mut n = 0;
+            let result = recover(
+                &rec("案内記号", 0.99),
+                &column(),
+                40,
+                120,
+                220,
+                |crop, pass| {
+                    n += 1;
+                    Ok(match n {
+                        1 => rec("AB", 0.72),
+                        2 => rec("A7", 0.99),
+                        3 => {
+                            assert_eq!(pass, Read::ConfirmHorizontal);
+                            assert_eq!(crop.height, 24);
+                            rec(confirmed, score)
+                        }
+                        4 => rec("案内", 0.99),
+                        _ => rec("記号", 0.99),
+                    })
+                },
+            );
+            assert_eq!(
+                result.map(|r| r.text),
+                expected.then(|| "案内A7記号".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn thin_bridges_may_split_two_glyphs_into_more_than_four_strokes() {
+        let mut image = column();
+        for y in 49..69 {
+            for x in [10, 12, 25] {
+                if y != 49 && y != 68 {
+                    let p = (y * 40 + x) * 3;
+                    image[p..p + 3].fill(255);
+                }
+            }
+        }
+        let mut reads = ["XY", "案内", "記号"].into_iter();
+        let result = recover(
+            &rec("案内の記号", 0.99),
+            &image,
+            40,
+            120,
+            220,
+            |_, _| Ok(rec(reads.next().unwrap(), 0.99)),
+        );
+        assert_eq!(result.unwrap().text, "案内XY記号");
     }
 
     #[test]

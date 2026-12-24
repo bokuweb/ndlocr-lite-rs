@@ -201,10 +201,18 @@ fn opt_in_tcy_recovers_horizontal_letters_within_a_vertical_page() {
 #[cfg(feature = "onnx")]
 #[test]
 #[ignore = "requires the official v2 assets in models/"]
-fn tcy_joins_split_columns_and_restores_truncated_suffixes() {
+fn tcy_recovers_split_truncated_and_low_confidence_groups() {
     let mut options = ndlocr_lite_rs::PageOptions::for_model_set(ndlocr_lite_rs::cli::ModelSet::V2);
     options.enable_tcy = true;
-    for name in ["mincho-04", "gothic-04", "mincho-05", "gothic-06"] {
+    for name in [
+        "mincho-04",
+        "gothic-04",
+        "mincho-05",
+        "gothic-06",
+        "gothic-07",
+        "gothic-08",
+        "mincho-08",
+    ] {
         let image = ndlocr_lite_rs::io::load_rgb_u8(Path::new(&format!(
             "tests/fixtures/tate_chu_yoko/images/{name}.png"
         )))
