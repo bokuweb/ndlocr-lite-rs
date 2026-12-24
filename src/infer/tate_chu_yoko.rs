@@ -1,8 +1,17 @@
 //! Horizontal letters and digits embedded in a vertical text column.
 // Projection-based segmentation adapted from NDLOCR-Lite 2.0.0 (NDL, CC BY 4.0).
 // https://github.com/ndl-lab/ndlocr-lite/blob/2.0.0/src/tcy_wrapper.py
-use crate::infer::parseq::{ParseqOrientation, RecognizeResult};
+use crate::infer::parseq::RecognizeResult;
+use crate::pipeline::connect::RecognizedLine;
 use crate::pipeline::crop::{BBox, CroppedImage, crop_rgb_u8};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Read {
+    Horizontal,
+    Vertical,
+    ConfirmHorizontal,
+    ConfirmVertical,
+}
 
 pub(crate) fn recover(
     base: &RecognizeResult,
@@ -10,7 +19,7 @@ pub(crate) fn recover(
     width: usize,
     height: usize,
     threshold: u8,
-    mut recognize: impl FnMut(&CroppedImage, ParseqOrientation) -> anyhow::Result<RecognizeResult>,
+    mut recognize: impl FnMut(&CroppedImage, Read) -> anyhow::Result<RecognizeResult>,
 ) -> Option<RecognizeResult> {
     if width < 24 || height / width < 3 || width.checked_mul(height)?.checked_mul(3)? != rgb.len() {
         return None;
@@ -65,33 +74,50 @@ pub(crate) fn recover(
         let crop = crop_rgb_u8(rgb, width, height, BBox::new(0, y0, width, y1)).ok()?;
         recognize(&crop, orientation).ok()
     };
-    let middle = read(top, bottom, ParseqOrientation::Horizontal)?;
+    let middle = read(top, bottom, Read::Horizontal)?;
     if !(0.95..=1.0).contains(&middle.mean_confidence)
         || !(2..=4).contains(&middle.text.len())
         || !middle.text.bytes().all(|b| b.is_ascii_alphanumeric())
     {
         return None;
     }
-    let before = read(0, top, ParseqOrientation::Auto)?;
-    let after = read(bottom, height, ParseqOrientation::Auto)?;
+    let before = read(0, top, Read::Vertical)?;
+    let after = read(bottom, height, Read::Vertical)?;
     if [&before, &after]
         .iter()
         .any(|r| r.text.chars().count() < 2 || !(0.9..=1.0).contains(&r.mean_confidence))
     {
         return None;
     }
-    let original = base
-        .text
-        .strip_prefix(&before.text)?
-        .strip_suffix(&after.text)?;
-    if original.trim() == middle.text
-        || original.chars().count() > 4
-        || (original.chars().count() > 1
-            && !original
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch.is_ascii_whitespace()))
-    {
-        return None;
+    if base.text == before.text {
+        // No suffix in the original to anchor the split. Require a second
+        // recognizer to agree on both missing parts before extending the line.
+        if before.mean_confidence < 0.95 || after.mean_confidence < 0.95 {
+            return None;
+        }
+        for (start, end, pass, expected) in [
+            (top, bottom, Read::ConfirmHorizontal, &middle),
+            (bottom, height, Read::ConfirmVertical, &after),
+        ] {
+            let check = read(start, end, pass)?;
+            if !(0.95..=1.0).contains(&check.mean_confidence) || check.text != expected.text {
+                return None;
+            }
+        }
+    } else {
+        let original = base
+            .text
+            .strip_prefix(&before.text)?
+            .strip_suffix(&after.text)?;
+        if original.trim() == middle.text
+            || original.chars().count() > 4
+            || (original.chars().count() > 1
+                && !original
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch.is_ascii_whitespace()))
+        {
+            return None;
+        }
     }
     let parts = [&before, &middle, &after];
     let total: usize = parts.iter().map(|part| part.text.chars().count()).sum();
@@ -105,10 +131,131 @@ pub(crate) fn recover(
     })
 }
 
+/// Plan against the original rows so two numbers cannot claim the same column fragment.
+pub(crate) fn join_fragments(rows: &mut Vec<RecognizedLine>) {
+    let mut claims = vec![0; rows.len()];
+    let mut plans = Vec::new();
+    for (i, middle) in rows.iter().enumerate() {
+        if middle.is_vertical
+            || !(2..=4).contains(&middle.text.len())
+            || !middle.text.bytes().all(|b| b.is_ascii_alphanumeric())
+            || !(0.95..=1.0).contains(&middle.confidence)
+        {
+            continue;
+        }
+        if let Some((indices, joined)) = column_plan(rows, i) {
+            for &index in &indices {
+                claims[index] += 1;
+            }
+            plans.push((indices, joined));
+        }
+    }
+    let mut keep = vec![true; rows.len()];
+    for (indices, joined) in plans {
+        if indices.iter().all(|&i| claims[i] == 1) {
+            rows[indices[0]] = joined;
+            for &i in &indices[1..] {
+                keep[i] = false;
+            }
+        }
+    }
+    let mut flags = keep.into_iter();
+    rows.retain(|_| flags.next().unwrap());
+}
+
+fn column_plan(rows: &[RecognizedLine], middle: usize) -> Option<(Vec<usize>, RecognizedLine)> {
+    let number = &rows[middle];
+    let [x, y, r, b] = number.bbox_xyxy.map(i64::from);
+    if b <= y || r - x < b - y {
+        return None;
+    }
+    let mut above = None;
+    let mut below = None;
+    for (i, row) in rows.iter().enumerate() {
+        if !row.is_vertical
+            || !(0.95..=1.0).contains(&row.confidence)
+            || row.text.chars().count() < 2
+        {
+            continue;
+        }
+        let [left, top, right, bottom] = row.bbox_xyxy.map(i64::from);
+        let w = right - left;
+        if left > x
+            || right < r
+            || w > 2 * (r - x)
+            || bottom - top < 2 * w
+            || 4 * (x + r - left - right).abs() > w
+            || 4 * (b - y) > 3 * w
+        {
+            continue;
+        }
+        let (slot, gap) = if bottom <= y {
+            (&mut above, y - bottom)
+        } else {
+            (&mut below, top - b)
+        };
+        if gap * 4 >= w && gap <= w && slot.replace(i).is_some() {
+            return None;
+        }
+    }
+    let (a, z) = (above?, below?);
+    let (first, last) = (&rows[a], &rows[z]);
+    let [left, top_y, right, _] = first.bbox_xyxy;
+    let [lower_left, _, lower_right, bottom_y] = last.bbox_xyxy;
+    let bounds = [
+        left.min(lower_left),
+        top_y,
+        right.max(lower_right),
+        bottom_y,
+    ];
+    let tolerance = (i64::from(bounds[2]) - i64::from(bounds[0])) / 8;
+    if i64::from(left.abs_diff(lower_left)) > tolerance
+        || i64::from(right.abs_diff(lower_right)) > tolerance
+    {
+        return None;
+    }
+    let mut joined = RecognizedLine {
+        bbox_xyxy: bounds,
+        text: format!("{}{}{}", first.text, number.text, last.text),
+        confidence: first.confidence.min(number.confidence).min(last.confidence),
+        is_vertical: true,
+    };
+    let mut indices = vec![a, middle, z];
+    for (i, row) in rows.iter().enumerate() {
+        let [left, top, right, bottom] = row.bbox_xyxy;
+        if indices.contains(&i)
+            || right <= bounds[0]
+            || left >= bounds[2]
+            || bottom <= top_y
+            || top >= bottom_y
+        {
+            continue;
+        }
+        // A corroborating parent may omit the embedded group, but cannot contradict it.
+        if indices.len() != 3
+            || !row.is_vertical
+            || (row.text != joined.text
+                && row.text.strip_prefix(&first.text) != Some(last.text.as_str()))
+            || !(0.95..=1.0).contains(&row.confidence)
+            || row
+                .bbox_xyxy
+                .iter()
+                .zip(bounds)
+                .any(|(&u, v)| i64::from(u.abs_diff(v)) > tolerance)
+        {
+            return None;
+        }
+        indices.push(i);
+        if row.text == joined.text {
+            joined = row.clone();
+        }
+    }
+    Some((indices, joined))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infer::parseq::{ParseqOrientation, RecognizeResult};
 
     fn column() -> Vec<u8> {
         let mut rgb = vec![255; 40 * 120 * 3];
@@ -154,14 +301,27 @@ mod tests {
             },
         );
         assert_eq!(result.unwrap().text, "案内12月号");
-        assert_eq!(
-            calls,
-            [
-                ParseqOrientation::Horizontal,
-                ParseqOrientation::Auto,
-                ParseqOrientation::Auto
-            ]
-        );
+        assert_eq!(calls, [Read::Horizontal, Read::Vertical, Read::Vertical]);
+    }
+
+    #[test]
+    fn truncated_column_requires_confirmation_of_both_missing_parts() {
+        for (number, suffix, score, accepted) in [
+            ("12", "月号", 0.99, true),
+            ("13", "月号", 0.99, false),
+            ("12", "月刊", 0.99, false),
+            ("12", "月号", 0.88, false),
+        ] {
+            let mut readings = ["12", "案内", "月号", number, suffix].into_iter();
+            let result = recover(&rec("案内", 0.99), &column(), 40, 120, 220, |_, _| {
+                let value = readings.next().unwrap();
+                Ok(rec(value, if readings.len() == 0 { score } else { 0.99 }))
+            });
+            assert_eq!(
+                result.map(|r| r.text),
+                accepted.then(|| "案内12月号".to_owned())
+            );
+        }
     }
 
     #[test]
@@ -204,5 +364,111 @@ mod tests {
             )
             .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod fragment_tests {
+    use super::join_fragments;
+    use crate::pipeline::connect::RecognizedLine;
+
+    fn line(text: &str, bbox_xyxy: [i32; 4], is_vertical: bool) -> RecognizedLine {
+        RecognizedLine {
+            text: text.into(),
+            bbox_xyxy,
+            confidence: 0.99,
+            is_vertical,
+        }
+    }
+
+    fn split() -> Vec<RecognizedLine> {
+        vec![
+            line("年度版", [10, 210, 50, 345], true),
+            line("案内書", [10, 10, 50, 150], true),
+            line("23", [15, 174, 45, 186], false),
+        ]
+    }
+
+    #[test]
+    fn assembles_in_reading_order_and_keeps_the_next_column() {
+        let neighbor = line("別の列", [65, 10, 105, 345], true);
+        let mut rows = split();
+        rows.push(neighbor.clone());
+        join_fragments(&mut rows);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.contains(&neighbor));
+        assert!(rows.contains(&line("案内書23年度版", [10, 10, 50, 345], true)));
+    }
+
+    #[test]
+    fn retains_the_matching_whole_column_only_once_in_any_position() {
+        let parent = line("案内書23年度版", [11, 9, 51, 344], true);
+        for i in 0..4 {
+            let mut rows = split();
+            rows.insert(i, parent.clone());
+            join_fragments(&mut rows);
+            assert_eq!(rows, [parent.clone()]);
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn parent_missing_only_the_number_is_restored_at_any_scale(
+            scale in 1..16i32, offset in 0..5000i32, position in 0..4usize,
+            digits in "[0-9]{2,4}"
+        ) {
+            let mut rows = split();
+            rows[2].text = digits.clone();
+            rows.insert(position, line("案内書年度版", [10,10,50,345],true));
+            for row in &mut rows {
+                row.bbox_xyxy = row.bbox_xyxy.map(|v| v*scale + offset);
+            }
+            join_fragments(&mut rows);
+            proptest::prop_assert_eq!(rows.len(),1);
+            proptest::prop_assert_eq!(&rows[0].text, &format!("案内書{}年度版", digits));
+        }
+    }
+
+    #[test]
+    fn two_numbers_sharing_a_vertical_fragment_are_ambiguous() {
+        let mut rows = split();
+        rows.push(line("45", [15, 369, 45, 381], false));
+        rows.push(line("追加分", [10, 405, 50, 540], true));
+        let original = rows.clone();
+        join_fragments(&mut rows);
+        assert_eq!(rows, original);
+    }
+
+    #[test]
+    fn preserves_conflicting_readings_and_ambiguous_geometry() {
+        for extra in [
+            line("案内書32年度版", [10, 10, 50, 345], true),
+            line("別紙", [12, 13, 48, 151], true),
+            line("AB", [14, 173, 45, 187], false),
+            line("脚注", [42, 158, 80, 202], false),
+        ] {
+            let mut rows = split();
+            rows.push(extra);
+            let original = rows.clone();
+            join_fragments(&mut rows);
+            assert_eq!(rows, original);
+        }
+        for middle in [
+            line("9", [15, 174, 45, 186], false),
+            line("番号", [15, 174, 45, 186], false),
+            line("12", [25, 174, 55, 186], false),
+            line("12", [15, 151, 45, 163], false),
+            line("12", [15, 174, 45, 186], true),
+            RecognizedLine {
+                confidence: 0.89,
+                ..line("12", [15, 174, 45, 186], false)
+            },
+        ] {
+            let mut rows = split();
+            rows[2] = middle;
+            let original = rows.clone();
+            join_fragments(&mut rows);
+            assert_eq!(rows, original);
+        }
     }
 }

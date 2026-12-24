@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::cli::{Cli, Command, LineOrientation, MockPageArgs, RecognizePageArgs};
 #[cfg(feature = "inference")]
 use crate::infer::cached::{ParseqPool, default_parseq_parallelism};
+#[cfg(feature = "inference")]
+use crate::infer::tate_chu_yoko::Read as TcyRead;
 use crate::infer::{deim, parseq};
 use crate::output::artifacts::save_page_artifacts;
 use crate::output::docx::save_text_as_docx;
@@ -685,15 +687,21 @@ impl CachedPageRecognizer {
                     line.crop.width,
                     line.crop.height,
                     options.binarize_threshold,
-                    |crop, orientation| match orientation {
-                        parseq::ParseqOrientation::Horizontal => self
-                            .pool30
-                            .as_ref()
-                            .unwrap_or(&self.pool100)
-                            .recognize_horizontal_rgb_u8(&crop.data, crop.width, crop.height),
-                        parseq::ParseqOrientation::Auto => {
-                            self.pool100
-                                .recognize_rgb_u8(&crop.data, crop.width, crop.height)
+                    |crop, pass| {
+                        let pool = match pass {
+                            TcyRead::Horizontal => self.pool30.as_ref().unwrap_or(&self.pool100),
+                            TcyRead::Vertical => &self.pool100,
+                            TcyRead::ConfirmHorizontal | TcyRead::ConfirmVertical => self
+                                .pool50
+                                .as_ref()
+                                .ok_or_else(|| anyhow::anyhow!("missing TCY confirmation model"))?,
+                        };
+                        match pass {
+                            TcyRead::Horizontal | TcyRead::ConfirmHorizontal => pool
+                                .recognize_horizontal_rgb_u8(&crop.data, crop.width, crop.height),
+                            TcyRead::Vertical | TcyRead::ConfirmVertical => {
+                                pool.recognize_rgb_u8(&crop.data, crop.width, crop.height)
+                            }
                         }
                     },
                 )
@@ -1303,6 +1311,11 @@ pub fn recognize_page_rgb_u8(
         }
     }
     trace.lines("missing_context", &recognized_lines);
+    #[cfg(feature = "inference")]
+    if options.enable_tcy {
+        crate::infer::tate_chu_yoko::join_fragments(&mut recognized_lines);
+        trace.lines("tcy_fragments", &recognized_lines);
+    }
     if let Some(dict) = options.post_dict.as_ref() {
         for line in &mut recognized_lines {
             line.text = dict.apply(&line.text);

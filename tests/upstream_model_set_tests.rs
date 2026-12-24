@@ -197,3 +197,24 @@ fn opt_in_tcy_recovers_horizontal_letters_within_a_vertical_page() {
     options.enable_tcy = true;
     assert_eq!(recognize(&options), expected);
 }
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn tcy_joins_split_columns_and_restores_truncated_suffixes() {
+    let mut options = ndlocr_lite_rs::PageOptions::for_model_set(ndlocr_lite_rs::cli::ModelSet::V2);
+    options.enable_tcy = true;
+    for name in ["mincho-04", "gothic-04", "mincho-05", "gothic-06"] {
+        let image = ndlocr_lite_rs::io::load_rgb_u8(Path::new(&format!(
+            "tests/fixtures/tate_chu_yoko/images/{name}.png"
+        )))
+        .unwrap();
+        let expected =
+            std::fs::read_to_string(format!("tests/fixtures/tate_chu_yoko/truth/{name}.txt"))
+                .unwrap();
+        let page =
+            ndlocr_lite_rs::recognize_page_rgb_u8(&image.data, image.width, image.height, &options)
+                .unwrap();
+        assert_eq!(page.body, expected.trim_end(), "{name}");
+    }
+}

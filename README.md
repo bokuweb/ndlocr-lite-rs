@@ -164,7 +164,8 @@ pass `modelSet: 'v2'` to `createRecognizer` and serve the fetched files from
 `modelBaseUrl`. The default model bundle is v1.
 
 Use `recognize-page --enable-tcy` to recheck horizontal letters and digits
-embedded in vertical text. Both recognition commands accept
+embedded in vertical text. It also joins [split columns](docs/tcy-fragments.md)
+and checks truncated endings with a second model. Both recognition commands accept
 `--character-inclusion` to apply the upstream character mapping to output.
 Browser OCR exposes the same opt-ins as `enableTcy` and `characterInclusion`.
 See [the follow-up evaluation](docs/upstream-v2-followup.md) for results and examples.
