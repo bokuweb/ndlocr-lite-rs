@@ -11,7 +11,6 @@ pub fn apply_structural_rules(lines: &[String]) -> Vec<String> {
     for (idx, line) in out.iter_mut().enumerate() {
         *line = clean_line_with_context(line, snapshot.get(idx + 1).map(|s| s.as_str()));
     }
-    let out = merge_adjacent_lines(&out);
     let out = join_latin_hyphenated_lines(&out);
     collapse_duplicate_adjacent_lines(&out)
 }
@@ -313,59 +312,6 @@ fn trim_boundary_tail_noise(line: &str) -> String {
     out
 }
 
-fn merge_adjacent_lines(lines: &[String]) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    while i < lines.len() {
-        if i + 1 < lines.len() && should_merge_pair(lines[i].as_str(), lines[i + 1].as_str()) {
-            out.push(merge_pair(lines[i].as_str(), lines[i + 1].as_str()));
-            i += 2;
-            continue;
-        }
-        out.push(lines[i].clone());
-        i += 1;
-    }
-    out
-}
-
-fn should_merge_pair(current: &str, next: &str) -> bool {
-    let c = current.trim_end();
-    let n = next.trim_start();
-    if c.is_empty() || n.is_empty() || is_section_boundary_like(n) {
-        return false;
-    }
-    is_cjk_digit_split_pair(c, n)
-}
-
-fn merge_pair(current: &str, next: &str) -> String {
-    let c = current.trim_end();
-    let n = next.trim_start();
-    if is_cjk_digit_split_pair(c, n) {
-        let mut head = c.to_string();
-        head.pop();
-        return format!("{head}{n}");
-    }
-    format!("{c}{n}")
-}
-
-fn is_cjk_digit_split_pair(current: &str, next: &str) -> bool {
-    let mut rev = current.chars().rev();
-    let Some(last) = rev.next() else {
-        return false;
-    };
-    let Some(prev) = rev.next() else {
-        return false;
-    };
-    let Some(next_first) = next.chars().next() else {
-        return false;
-    };
-    last.is_ascii_digit() && is_cjk(prev) && is_cjk(next_first)
-}
-
-fn is_cjk(ch: char) -> bool {
-    matches!(ch, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '々')
-}
-
 fn collapse_duplicate_adjacent_lines(lines: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for line in lines {
@@ -410,10 +356,25 @@ mod tests {
     }
 
     #[test]
-    fn merges_cjk_digit_split_pair() {
+    fn keeps_numbers_and_line_boundaries_between_kanji() {
+        for digit in "0123456789０１２３４５６７８９".chars() {
+            let lines = vec![format!("残数{digit}"), "次回の予定".to_string()];
+            assert_eq!(apply_structural_rules(&lines), lines);
+        }
+    }
+
+    #[test]
+    fn scaned0_split_word_requires_the_explicit_rule_pack() {
         let lines = vec!["対馬全1".to_string(), "域の海藻".to_string()];
         let out = apply_structural_rules(&lines);
-        assert_eq!(out, vec!["対馬全域の海藻"]);
+        let pack = crate::postprocess::rule_pack::RulePack::load_yaml(std::path::Path::new(
+            "docs/rule_pack.scaned0.yaml",
+        ))
+        .unwrap();
+        assert_eq!(pack.apply(&out), vec!["対馬全域の海藻"]);
+        assert_eq!(out, lines);
+        let other = vec!["対馬全1".to_string(), "別の行".to_string()];
+        assert_eq!(pack.apply(&other), other);
     }
 
     #[test]
