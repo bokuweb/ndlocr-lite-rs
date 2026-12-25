@@ -106,7 +106,7 @@ fn suffix_boundary(text: &str, left: usize, tail: &[bool], h: usize) -> Option<u
         }
     }
     let cells = left as f64 / h as f64;
-    if digits == 0
+    if digits < 2
         || !prefix.chars().any(japanese)
         || cells < 0.82 * wide as f64 + 0.4 * digits as f64
         || cells > 1.13 * (wide + digits) as f64
@@ -178,6 +178,12 @@ mod tests {
     fn expanded_tracking_is_not_word_spacing() {
         let crop = sample(&[30, 36, 30, 36, 30, 36, 30], 32);
         assert!(restore("会場案内", &crop).is_none());
+    }
+
+    #[test]
+    fn a_single_digit_in_a_heading_does_not_trigger_suffix_alignment() {
+        let crop = sample(&[30, 2, 24, 2, 30, 36, 30, 2, 30], 32);
+        assert_eq!(restore("第2部概要", &crop), None);
     }
 
     #[test]
