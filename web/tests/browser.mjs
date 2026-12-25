@@ -26,7 +26,7 @@ try {
     assert.equal(trace.width, 3509); assert.equal(trace.height, 2480);
     assert.ok(trace.stages.reading_order.length > 150);
     assert.ok(trace.body.includes('破産手続を開始する'));
-    assert.ok(trace.body.includes('上野優磨'));
+    assert.ok(trace.body.includes('債務者 上野 優磨'));
   }
   assert.equal(runs[0].trace.body, runs[1].trace.body);
   const progress = await page.locator('#progress').textContent();

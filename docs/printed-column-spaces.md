@@ -21,3 +21,8 @@ tools/eval_ocr_metrics.py の none と width で空白込みの精度を比較�
 
 各文字が均等に離れた見出しでの誤挿入を防ぐため、空白前の和文は
 2文字以上を必要とする。細い行頭数字の例外は維持する。
+
+## ブラウザ版の回帰確認
+
+tests/fixtures/kanpo_layout/manifest.json の正解に従い、Chromiumで
+「債務者 上野 優磨」のラベルと姓名を区切る2つの空白まで照合する。
