@@ -291,3 +291,14 @@ fn official_v2_cli_retains_wrapped_number_and_printed_roman_numerals() {
         assert!(output.lines().any(|s| s == line), "{line}");
     }
 }
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_preserves_celsius_after_integer_and_decimal_values() {
+    let body = run_v2("tests/fixtures/eval/images/jma_climate_2025.png", None);
+    assert_eq!(body.matches("℃").count(), 5);
+    assert_eq!(body.matches("2℃上昇").count(), 2);
+    assert_eq!(body.matches("4℃上昇").count(), 2);
+    assert!(body.contains("1.40℃の割合"));
+}
