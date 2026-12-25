@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 def _open_asset(url):
-    """配信元の一時的な接続上限に限り、間隔を広げて再試行する。"""
+    """503 と応答開始前のタイムアウトに限り、間隔を広げて再試行する。"""
     for delay in (2, 4):
         try:
             return urllib.request.urlopen(url, timeout=60)
@@ -20,7 +20,12 @@ def _open_asset(url):
             if error.code != 503:
                 raise
             error.close()
-            time.sleep(delay)
+        except urllib.error.URLError as error:
+            if not isinstance(error.reason, TimeoutError):
+                raise
+        except TimeoutError:
+            pass
+        time.sleep(delay)
     return urllib.request.urlopen(url, timeout=60)
 
 

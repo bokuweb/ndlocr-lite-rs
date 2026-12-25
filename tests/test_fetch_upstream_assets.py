@@ -1,7 +1,7 @@
 """固定資産の取得と破損拒否をネットワークなしで検証する。"""
 import hashlib
 import io
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 import importlib.util
 import tempfile
 import json
@@ -93,6 +93,33 @@ class FetchAssetsTests(unittest.TestCase):
                 self.assertIs(caught.exception, errors[-1])
                 self.assertEqual(sleep.call_args_list, [call(n) for n in delays])
                 self.assertEqual(target.read_bytes(), b"existing")
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_open_timeouts_share_the_service_unavailable_retry_budget(self, open_url, sleep):
+        url = "https://example.org/model"
+        asset = {"name": "model.onnx", "url": url, "sha256": hashlib.sha256(b"model").hexdigest()}
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / asset["name"]
+            target.write_bytes(b"existing")
+            last = TimeoutError("read timed out")
+            open_url.side_effect = [HTTPError(url, 503, "busy", {}, None), TimeoutError(), last]
+            with self.assertRaises(TimeoutError) as caught:
+                self.fetch.fetch_asset(asset, directory)
+            self.assertIs(caught.exception, last)
+            self.assertEqual(sleep.call_args_list, [call(2), call(4)])
+            self.assertEqual(target.read_bytes(), b"existing")
+
+            sleep.reset_mock()
+            open_url.side_effect = [URLError("unknown host")]
+            with self.assertRaises(URLError):
+                self.fetch.fetch_asset(asset, directory)
+            sleep.assert_not_called()
+
+            open_url.side_effect = [TimeoutError(), URLError(TimeoutError()), io.BytesIO(b"model")]
+            self.fetch.fetch_asset(asset, directory)
+            self.assertEqual(sleep.call_args_list, [call(2), call(4)])
+            self.assertEqual(target.read_bytes(), b"model")
 
     def test_bad_download_preserves_existing_file(self):
         with tempfile.TemporaryDirectory() as directory:
