@@ -755,6 +755,14 @@ impl CachedPageRecognizer {
             {
                 *result = recovered;
             }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
+                && let Some(text) =
+                    crate::infer::parenthesis_width::restore(&result.text, &line.crop)
+            {
+                result.text = text;
+            }
             if options.restore_digit_width
                 && !line.is_vertical
                 && let Some(text) = crate::infer::digit_width::restore(

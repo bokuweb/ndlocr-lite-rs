@@ -80,3 +80,6 @@ pub(crate) mod digit_width;
 
 #[cfg(any(feature = "inference", test))]
 pub(crate) mod roman_numeral;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod parenthesis_width;

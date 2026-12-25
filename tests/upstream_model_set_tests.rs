@@ -302,3 +302,16 @@ fn official_v2_cli_preserves_celsius_after_integer_and_decimal_values() {
     assert_eq!(body.matches("4℃上昇").count(), 2);
     assert!(body.contains("1.40℃の割合"));
 }
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_respects_printed_parenthesis_width_and_preserves_digits() {
+    let body = run_v2(
+        "tests/fixtures/kanpo_layout/confirmation-two-columns.png",
+        None,
+    );
+    assert!(body.lines().any(|line| line == "令和8年（再イ）第14号"));
+    let body = run_v2("tests/fixtures/kanpo_layout/heldout-page.png", None);
+    assert!(body.lines().any(|line| line == "令和8年（フ）第503号"));
+}
