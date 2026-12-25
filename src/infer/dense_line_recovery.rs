@@ -1,6 +1,150 @@
 //! 極端に圧縮された横長行の短い初回結果を、同じモデルで再確認する。
 use crate::infer::parseq::RecognizeResult;
 
+/// Check an overlong letter run in a compact ASCII line using two vertical margins.
+pub(crate) fn recheck_repeated_ascii(
+    base: &RecognizeResult,
+    crop: &crate::pipeline::crop::CroppedImage,
+    mut recognize: impl FnMut(&[u8], usize, usize) -> anyhow::Result<RecognizeResult>,
+) -> Option<RecognizeResult> {
+    let text = base.text.as_bytes();
+    if !(24..=50).contains(&text.len())
+        || !text.is_ascii()
+        || !(0.9..=0.995).contains(&base.mean_confidence)
+        || text.iter().filter(|c| c.is_ascii_punctuation()).count() < 3
+        || crop.height < 12
+        || crop.width / crop.height < 10
+        || crop.width.checked_mul(crop.height)?.checked_mul(3)? != crop.data.len()
+    {
+        return None;
+    }
+    let run = text
+        .windows(4)
+        .position(|w| w[0].is_ascii_alphabetic() && w.iter().all(|&c| c == w[0]))?;
+    let mut padded = |pad: usize| {
+        let margin = crop.width.checked_mul(3)?.checked_mul(pad)?;
+        let mut data = vec![255; crop.data.len().checked_add(margin.checked_mul(2)?)?];
+        data[margin..margin + crop.data.len()].copy_from_slice(&crop.data);
+        recognize(&data, crop.width, crop.height + 2 * pad).ok()
+    };
+    let pad = crop.height / 8;
+    let first = padded(pad)?;
+    if !(0.97..=1.0).contains(&first.mean_confidence)
+        || !consistent_shorter_run(text, first.text.as_bytes(), run)
+    {
+        return None;
+    }
+    let second = padded(pad + 1)?;
+    if first.text != second.text || !(0.97..=1.0).contains(&second.mean_confidence) {
+        return None;
+    }
+    let best = if first.mean_confidence > second.mean_confidence {
+        first
+    } else {
+        second
+    };
+    (best.mean_confidence >= 0.99 && best.mean_confidence - base.mean_confidence >= 0.005)
+        .then_some(best)
+}
+
+fn consistent_shorter_run(base: &[u8], new: &[u8], run: usize) -> bool {
+    let Some(prefix) = new.get(..run + 3) else {
+        return false;
+    };
+    // Allow at most one separator substitution before the repeat.
+    let mut changes = prefix.iter().zip(base).filter(|(a, b)| a != b);
+    if let Some((a, b)) = changes.next()
+        && (!a.is_ascii_punctuation() || !b.is_ascii_punctuation() || changes.next().is_some())
+    {
+        return false;
+    }
+    // Preserve the suffix, allowing one short insertion between existing characters.
+    let old = &base[run + 4..];
+    let tail = &new[run + 3..];
+    if tail == old {
+        return true;
+    }
+    let common = old.iter().zip(tail).take_while(|(a, b)| a == b).count();
+    let Some(extra) = tail[common..].strip_suffix(&old[common..]) else {
+        return false;
+    };
+    common > 0
+        && common < old.len()
+        && extra.len() <= 3
+        && extra
+            .iter()
+            .all(|c| c.is_ascii_alphabetic() || c.is_ascii_punctuation())
+        && extra.iter().filter(|c| c.is_ascii_alphabetic()).count() <= 2
+}
+
+/// The two overlapping reads must independently support the same insertion.
+/// Neither crop may change any original byte, including case and punctuation.
+pub(crate) fn recover_ascii_separator(
+    base: &RecognizeResult,
+    crop: &crate::pipeline::crop::CroppedImage,
+    mut recognize: impl FnMut(&[u8], usize, usize) -> anyhow::Result<RecognizeResult>,
+) -> Option<RecognizeResult> {
+    use crate::pipeline::crop::{BBox, crop_rgb_u8};
+    let original = base.text.as_bytes();
+    if !(48..=100).contains(&original.len())
+        || !original.iter().all(u8::is_ascii_graphic)
+        || !(0.95..=1.0).contains(&base.mean_confidence)
+        || crop.height < 12
+        || crop.width / crop.height < 20
+        || [b'/', b'.']
+            .iter()
+            .any(|c| original.iter().filter(|b| *b == c).count() < 2)
+    {
+        return None;
+    }
+    let width = crop.width.checked_mul(65)? / 100;
+    let mut read = |x| {
+        let image = crop_rgb_u8(
+            &crop.data,
+            crop.width,
+            crop.height,
+            BBox::new(x, 0, x + width, crop.height),
+        )
+        .ok()?;
+        let result = recognize(&image.data, width, crop.height).ok()?;
+        (0.98..=1.0)
+            .contains(&result.mean_confidence)
+            .then_some(result)
+    };
+    let left = read(0)?;
+    let split = original
+        .iter()
+        .zip(left.text.as_bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mark = *left.text.as_bytes().get(split)?;
+    if split < 3
+        || split + 3 > original.len()
+        || !matches!(mark, b'.' | b'/')
+        || !original[split - 1].is_ascii_alphanumeric()
+        || !original[split].is_ascii_alphanumeric()
+        || left.text.len() < split + 4
+    {
+        return None;
+    }
+    let mut text = base.text.clone();
+    text.insert(split, char::from(mark));
+    if !text.starts_with(&left.text) {
+        return None;
+    }
+    let right = read(crop.width - width)?;
+    if right.text.len() < text.len() - split + 3 || !text.ends_with(&right.text) {
+        return None;
+    }
+    Some(RecognizeResult {
+        text,
+        mean_confidence: base
+            .mean_confidence
+            .min(left.mean_confidence)
+            .min(right.mean_confidence),
+    })
+}
+
 /// Confirm a small transcription change when the medium model compresses a long row.
 pub(crate) fn recheck_compressed_horizontal(
     base: &RecognizeResult,

@@ -426,3 +426,80 @@ fn compressed_kana_retry_requires_same_base_and_strong_support() {
     assert!(retry(&corrected.replace('場', "議"), 0.9995).is_none());
     assert!(retry(&corrected.replace('」', "）"), 0.9995).is_none());
 }
+
+#[test]
+fn padded_reads_must_agree_before_shortening_a_repeated_letter() {
+    let base = rec("3 path://aaaa.example.org/folder-", 0.98);
+    let (data, width) = image(12, 18, 14);
+    let crop = crate::pipeline::crop::CroppedImage {
+        data,
+        width,
+        height: 18,
+    };
+    let expected = "3 path://aaa.example.co.org/folder-";
+    let mut sizes = Vec::new();
+    let result = recheck_repeated_ascii(&base, &crop, |rgb, w, h| {
+        sizes.push(h);
+        let offset = (h - crop.height) / 2 * w * 3;
+        assert_eq!(&rgb[offset..offset + crop.data.len()], crop.data);
+        assert!(rgb[..offset].iter().all(|&p| p == 255));
+        Ok(rec(expected, 0.996))
+    });
+    assert_eq!(result.unwrap().text, expected);
+    assert_eq!(sizes, [22, 24]);
+    for second in [
+        rec("3 path://aaa.example.org/folder-", 0.995),
+        rec(expected, 0.96),
+    ] {
+        let mut reads = [rec(expected, 0.996), second].into_iter();
+        assert!(
+            recheck_repeated_ascii(&base, &crop, |_, _, _| Ok(reads.next().unwrap())).is_none()
+        );
+    }
+    for wrong in [
+        "3 path://aaa.example.org/file-",
+        "4 path://aaa.example.org/folder-",
+        "3 path://aa.example.org/folder-",
+        "3 path://aaa.example.12.org/folder-",
+    ] {
+        assert!(recheck_repeated_ascii(&base, &crop, |_, _, _| Ok(rec(wrong, 0.999))).is_none());
+    }
+    for text in [
+        "1 path://5555.example.org/folder-",
+        "abcdddd",
+        "this is a veeeery long sentence",
+    ] {
+        assert!(recheck_repeated_ascii(&rec(text, 0.98), &crop, |_, _, _| panic!()).is_none());
+    }
+}
+
+#[test]
+fn both_crops_must_confirm_one_missing_separator_inside_the_overlap() {
+    let text = "https://example.org/store/docs/edition/chapter12.html";
+    let original = text.replace("store/docs", "storedocs");
+    let (data, width) = image(22, 20, 16);
+    let crop = crate::pipeline::crop::CroppedImage {
+        data,
+        width,
+        height: 20,
+    };
+    let retry = |left: &str, right: &str, score| {
+        let mut reads = [rec(left, score), rec(right, 0.996)].into_iter();
+        recover_ascii_separator(&rec(&original, 0.999), &crop, |_, w, h| {
+            assert_eq!((w, h), (width * 65 / 100, 20));
+            Ok(reads.next().unwrap())
+        })
+    };
+    let left = &text[..34];
+    let right = &text[17..];
+    let result = retry(left, right, 0.99).unwrap();
+    assert_eq!(result.text, text);
+    assert_eq!(result.mean_confidence, 0.99);
+    assert!(retry(left, right, 0.9).is_none());
+    assert!(retry(left, &right.replace("store/", "store."), 0.99).is_none());
+    assert!(retry(&text[..25], right, 0.99).is_none());
+    for c in ["X", "4", "@", "//"] {
+        let changed = text.replace("store/", &format!("store{c}"));
+        assert!(retry(&changed[..34], &changed[17..], 0.99).is_none());
+    }
+}

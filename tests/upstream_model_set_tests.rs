@@ -157,11 +157,28 @@ fn official_v2_cli_uses_deim_and_recognizes_a_vertical_handwritten_page() {
 #[ignore = "requires the official v2 assets in models/"]
 fn official_v2_cli_recovers_a_dense_ascii_line_sent_to_the_medium_model() {
     let output = run_v2("tests/fixtures/eval/images/jma_climate_2025.png", None);
-    assert!(
-        output
-            .lines()
-            .any(|line| line.starts_with("https://www.data")
-                && line.ends_with("/cpdinfo/ccj/movie/index.html")),
+    let truth = include_str!("fixtures/eval/truth/jma_climate_2025.txt");
+    let url = truth.lines().find(|s| s.starts_with("https://")).unwrap();
+    assert!(output.lines().any(|line| line == url), "{output}");
+}
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_preserves_both_link_prefixes_after_numbered_labels() {
+    let output = run_v2("tests/fixtures/eval/images/jma_kobe_notice.png", None);
+    let truth = include_str!("fixtures/eval/truth/jma_kobe_notice.txt");
+    let link = truth
+        .lines()
+        .find_map(|s| {
+            s.split_once(' ')
+                .map(|(_, t)| t)
+                .filter(|t| t.starts_with("https://"))
+        })
+        .unwrap();
+    assert_eq!(
+        output.lines().filter(|line| line.ends_with(link)).count(),
+        2,
         "{output}"
     );
 }

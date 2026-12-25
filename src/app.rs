@@ -668,6 +668,26 @@ impl CachedPageRecognizer {
             {
                 *result = rechecked;
             }
+            if options.enable_cascade && isolated && !line.is_vertical {
+                if normalize_pred_char_bucket(line.pred_char_count) == 2.0
+                    && let Some(pool) = &self.pool50
+                    && let Some(rechecked) =
+                        crate::infer::dense_line_recovery::recheck_repeated_ascii(
+                            result,
+                            &line.crop,
+                            |rgb, w, h| pool.recognize_horizontal_rgb_u8(rgb, w, h),
+                        )
+                {
+                    *result = rechecked;
+                }
+                if let Some(recovered) = crate::infer::dense_line_recovery::recover_ascii_separator(
+                    result,
+                    &line.crop,
+                    |rgb, w, h| self.pool100.recognize_horizontal_rgb_u8(rgb, w, h),
+                ) {
+                    *result = recovered;
+                }
+            }
             if options.restore_digit_width
                 && !line.is_vertical
                 && let Some(text) = crate::infer::digit_width::restore(
