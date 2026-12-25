@@ -1,0 +1,156 @@
+//! Recover internal spaces supported by blank columns in horizontal Japanese print.
+use crate::pipeline::crop::CroppedImage;
+
+fn japanese(c: char) -> bool {
+    matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | 'ー' | '一'..='鿿' | '々')
+}
+
+pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
+    let (w, h) = (crop.width, crop.height);
+    if h < 16
+        || w / h < 2
+        || w.checked_mul(h)?.checked_mul(3)? != crop.data.len()
+        || !text
+            .chars()
+            .all(|c| japanese(c) || c.is_ascii_digit() || "、。－-（）".contains(c))
+        || !text.chars().any(japanese)
+    {
+        return None;
+    }
+    let ink: Vec<bool> = (0..w)
+        .map(|x| {
+            (0..h).any(|y| {
+                let i = (y * w + x) * 3;
+                crop.data[i..i + 3].iter().all(|&c| c < 160)
+            })
+        })
+        .collect();
+    let mut start = ink.iter().position(|&v| v)?;
+    let mut x = start;
+    let mut rest = text;
+    let mut output = String::new();
+    while x < w {
+        if ink[x] {
+            x += 1;
+            continue;
+        }
+        let end = x;
+        while x < w && !ink[x] {
+            x += 1;
+        }
+        if x - end < h {
+            continue;
+        }
+        if x == w || x - end > h * 5 / 2 {
+            break;
+        }
+        let span = &ink[start..end];
+        let count = if output.is_empty()
+            && rest.starts_with(|c: char| c.is_ascii_digit())
+            && span.len() * 5 < h * 4
+        {
+            1
+        } else {
+            let Some(n) = cell_count(span, h) else { break };
+            if !rest.chars().take(n).all(japanese) {
+                break;
+            }
+            n
+        };
+        let Some((at, next)) = rest.char_indices().nth(count) else {
+            break;
+        };
+        if !japanese(next) {
+            break;
+        }
+        output.push_str(&rest[..at]);
+        output.push(' ');
+        rest = &rest[at..];
+        start = x;
+    }
+    if output.is_empty() {
+        return None;
+    }
+    output.push_str(rest);
+    Some(output)
+}
+
+// Check pitch only over short spans to limit accumulated alignment error.
+fn cell_count(ink: &[bool], height: usize) -> Option<usize> {
+    let n = (ink.len() + height / 2) / height;
+    // A single isolated glyph can be part of a widely tracked heading.
+    if !(2..=10).contains(&n) {
+        return None;
+    }
+    let pitch = ink.len() as f64 / n as f64;
+    if !(0.82..=1.13).contains(&(pitch / height as f64)) {
+        return None;
+    }
+    for i in 0..n {
+        let left = i * ink.len() / n;
+        let right = (i + 1) * ink.len() / n;
+        let margin = height / 8;
+        if !ink[left + margin..right - margin].contains(&true)
+            || (i > 0 && !ink[left - margin..=left + margin].contains(&false))
+        {
+            return None;
+        }
+    }
+    Some(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn sample(widths: &[usize], h: usize) -> CroppedImage {
+        let mut row = Vec::new();
+        for (i, &w) in widths.iter().enumerate() {
+            row.extend(vec![if i % 2 == 0 { 0 } else { 255 }; w * 3]);
+        }
+        CroppedImage {
+            width: row.len() / 3,
+            height: h,
+            data: row.repeat(h),
+        }
+    }
+
+    #[test]
+    fn map_multiple_gaps_without_touching_the_remaining_text() {
+        let crop = sample(&[9, 43, 29, 3, 30, 38, 28, 4, 29, 3, 29], 32);
+        assert_eq!(restore("2受付北入口", &crop).unwrap(), "2 受付 北入口");
+        for text in ["2 受付北入口", "2AB北入口", "21号北入口", "2"] {
+            assert!(restore(text, &crop).is_none());
+        }
+        for widths in [
+            &[27, 3, 30, 25, 30][..],
+            &[62, 36, 30],
+            &[28, 96, 30],
+            &[28, 36, 0],
+        ] {
+            assert!(restore("会場名", &sample(widths, 32)).is_none());
+        }
+    }
+
+    #[test]
+    fn expanded_tracking_is_not_word_spacing() {
+        let crop = sample(&[30, 36, 30, 36, 30, 36, 30], 32);
+        assert!(restore("会場案内", &crop).is_none());
+    }
+
+    proptest! {
+        #[test]
+        fn scale_and_spacing_preserve_the_original_characters(h in 20usize..60, gap in 0usize..120) {
+            let crop=sample(&[h-2,2,h-2,gap,h-2,2,h-2],h);
+            let text="会場案内";
+            let result=restore(text,&crop).unwrap_or_else(||text.into());
+            prop_assert_eq!(result.replace(' ', ""), text);
+            if gap<h || gap>h*5/2 {
+                prop_assert_eq!(result,text);
+            } else {
+                prop_assert_eq!(result,"会場 案内");
+            }
+        }
+    }
+}

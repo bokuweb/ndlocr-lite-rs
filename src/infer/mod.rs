@@ -83,3 +83,6 @@ pub(crate) mod roman_numeral;
 
 #[cfg(any(feature = "inference", test))]
 pub(crate) mod parenthesis_width;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod printed_spaces;

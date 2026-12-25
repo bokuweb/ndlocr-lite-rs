@@ -315,3 +315,12 @@ fn official_v2_cli_respects_printed_parenthesis_width_and_preserves_digits() {
     let body = run_v2("tests/fixtures/kanpo_layout/heldout-page.png", None);
     assert!(body.lines().any(|line| line == "令和8年（フ）第503号"));
 }
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_restores_wide_gaps_without_splitting_dates() {
+    let output = run_v2("tests/fixtures/kanpo_layout/heldout-page.png", None);
+    assert!(output.lines().any(|s| s == "1 決定年月日 令和8年10月2日"));
+    assert!(output.lines().any(|s| s == "破産者 山口須美子"));
+}

@@ -773,6 +773,14 @@ impl CachedPageRecognizer {
             {
                 result.text = text;
             }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
+                && (0.98..=1.0).contains(&result.mean_confidence)
+                && let Some(text) = crate::infer::printed_spaces::restore(&result.text, &line.crop)
+            {
+                result.text = text;
+            }
             if options.enable_tcy
                 && isolated
                 && line.is_vertical
