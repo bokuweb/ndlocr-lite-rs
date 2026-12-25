@@ -248,3 +248,20 @@ fn tcy_recovers_split_truncated_and_low_confidence_groups() {
         assert_eq!(page.body, expected.trim_end(), "{name}");
     }
 }
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_confirms_kana_marks_in_short_and_long_rows() {
+    let output = run_v2("tests/fixtures/eval/images/ndl_accessibility_p2.png", None);
+    assert!(
+        output.contains("対象とするアクセシビリティ機能の拡張"),
+        "{output}"
+    );
+    assert!(
+        output.lines().any(
+            |line| line.starts_with("・WCAG 2.1以降") && line.ends_with("アクセシビリティ改善")
+        ),
+        "{output}"
+    );
+}

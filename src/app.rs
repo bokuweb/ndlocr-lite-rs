@@ -669,6 +669,41 @@ impl CachedPageRecognizer {
                 *result = rechecked;
             }
             if options.enable_cascade && isolated && !line.is_vertical {
+                let crop = &line.crop;
+                let bucket = normalize_pred_char_bucket(line.pred_char_count);
+                if (bucket == 3.0 || bucket == 2.0)
+                    && crop.height >= 12
+                    && crop.width / crop.height >= 16
+                    && let Some(pool50) = &self.pool50
+                {
+                    let long = bucket == 2.0;
+                    let first = if long { &self.pool100 } else { pool50 };
+                    if let Some(confirmed) = crate::infer::dense_line_recovery::confirm_kana_marks(
+                        result,
+                        long,
+                        || first.recognize_horizontal_rgb_u8(&crop.data, crop.width, crop.height),
+                        || {
+                            if !long {
+                                return self.pool100.recognize_horizontal_rgb_u8(
+                                    &crop.data,
+                                    crop.width,
+                                    crop.height,
+                                );
+                            }
+                            let pad = crop.height / 12;
+                            let margin = crop.width * pad * 3;
+                            let mut data = vec![255; crop.data.len() + 2 * margin];
+                            data[margin..margin + crop.data.len()].copy_from_slice(&crop.data);
+                            self.pool100.recognize_horizontal_rgb_u8(
+                                &data,
+                                crop.width,
+                                crop.height + 2 * pad,
+                            )
+                        },
+                    ) {
+                        *result = confirmed;
+                    }
+                }
                 if normalize_pred_char_bucket(line.pred_char_count) == 2.0
                     && let Some(pool) = &self.pool50
                     && let Some(rechecked) =

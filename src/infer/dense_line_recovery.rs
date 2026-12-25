@@ -286,6 +286,58 @@ pub(crate) fn recheck_compressed_horizontal(
     (original.len().max(alternative.len()) - prefix - suffix <= 3).then_some(candidate)
 }
 
+/// Require exact agreement before changing a voicing mark. Never accept
+/// the optional quotation repair used by the compressed-line fallback here.
+pub(crate) fn confirm_kana_marks(
+    base: &RecognizeResult,
+    long: bool,
+    first: impl FnOnce() -> anyhow::Result<RecognizeResult>,
+    second: impl FnOnce() -> anyhow::Result<RecognizeResult>,
+) -> Option<RecognizeResult> {
+    let lengths = if long { 31..=50 } else { 16..=30 };
+    if !(0.95..=0.995).contains(&base.mean_confidence)
+        || !lengths.contains(&base.text.chars().count())
+        || !base
+            .text
+            .contains(|c: char| "ばびぶべぼバビブベボぱぴぷぺぽパピプペポ".contains(c))
+    {
+        return None;
+    }
+    let mut original: Vec<_> = base.text.chars().collect();
+    if long {
+        // Only a doubled uppercase letter immediately before a number
+        // may turn into a space. Both rereads must support that space.
+        let index = original
+            .windows(3)
+            .position(|w| w[0].is_ascii_uppercase() && w[0] == w[1] && w[2].is_ascii_digit())?
+            + 1;
+        original[index] = ' ';
+    }
+    let supported =
+        |score: f32| (0.998..=1.0).contains(&score) && score - base.mean_confidence >= 0.003;
+    let mut candidate = first().ok()?;
+    if !supported(candidate.mean_confidence) {
+        return None;
+    }
+    let alternative: Vec<_> = candidate.text.chars().collect();
+    if !same_kana_with_corrected_marks(&original, &alternative)
+        || original
+            .iter()
+            .zip(&alternative)
+            .filter(|(a, b)| a != b)
+            .count()
+            != 1
+    {
+        return None;
+    }
+    let check = second().ok()?;
+    if candidate.text != check.text || !supported(check.mean_confidence) {
+        return None;
+    }
+    candidate.mean_confidence = candidate.mean_confidence.min(check.mean_confidence);
+    Some(candidate)
+}
+
 // Permit one dakuten/handakuten change, optionally alongside repair of
 // a mismatched closing quote in a single quoted passage.
 fn same_kana_with_corrected_marks(original: &[char], alternative: &[char]) -> bool {

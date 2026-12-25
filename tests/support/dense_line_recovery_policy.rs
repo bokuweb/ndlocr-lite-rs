@@ -548,3 +548,57 @@ proptest! {
         prop_assert!(recheck_path_spaces(&rec(text, 0.98), |_| Ok(rec(&candidate, 0.999))).is_none());
     }
 }
+
+#[test]
+fn short_mark_recheck_requires_two_independent_exact_reads() {
+    let text = "案内所のロピースペースを利用します";
+    let good = "案内所のロビースペースを利用します";
+    let retry = |a: &str, b: &str, score| {
+        confirm_kana_marks(
+            &rec(text, 0.992),
+            false,
+            || Ok(rec(a, score)),
+            || Ok(rec(b, 0.999)),
+        )
+    };
+    assert_eq!(retry(good, good, 0.9985).unwrap().text, good);
+    assert!(retry(good, text, 0.999).is_none());
+    assert!(retry(good, good, 0.997).is_none());
+    for wrong in [
+        good.replace("案内", "受付"),
+        good.replace("ペ", "ベ"),
+        good.replace("ビ", "ヒ"),
+    ] {
+        assert!(retry(&wrong, &wrong, 0.999).is_none());
+    }
+    assert!(confirm_kana_marks(&rec(good, 0.999), false, || panic!(), || panic!()).is_none());
+}
+
+#[test]
+fn long_mark_recheck_only_allows_an_extra_repeated_letter_before_a_digit() {
+    let good = "・ABC 2.1以降で新たに追加された達成基準のうち、資料のロビースペースを確認";
+    let original = good.replace("ABC ", "ABCC").replace('ビ', "ピ");
+    let retry = |text: &str, corrected: &str| {
+        confirm_kana_marks(
+            &rec(text, 0.978),
+            true,
+            || Ok(rec(corrected, 0.999)),
+            || Ok(rec(corrected, 0.999)),
+        )
+    };
+    assert_eq!(retry(&original, good).unwrap().text, good);
+    for wrong in [
+        good.replace('2', "3"),
+        good.replace('ビ', "ピ"),
+        good.replace(' ', ""),
+        good.replace('・', "。"),
+    ] {
+        assert!(retry(&original, &wrong).is_none());
+    }
+    for wrong in [
+        original.replace("ABCC", "ABCD"),
+        original.replace("CC2", "CC第"),
+    ] {
+        assert!(retry(&wrong, good).is_none());
+    }
+}
