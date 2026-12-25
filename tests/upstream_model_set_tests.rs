@@ -167,6 +167,7 @@ fn official_v2_cli_recovers_a_dense_ascii_line_sent_to_the_medium_model() {
 #[ignore = "requires the official v2 assets in models/"]
 fn official_v2_cli_preserves_both_link_prefixes_after_numbered_labels() {
     let output = run_v2("tests/fixtures/eval/images/jma_kobe_notice.png", None);
+    assert!(output.contains("03-6758-3900"));
     let truth = include_str!("fixtures/eval/truth/jma_kobe_notice.txt");
     let paths: Vec<_> = truth.lines().filter(|s| s.ends_with(".pdf")).collect();
     assert_eq!(paths.len(), 2);
@@ -323,4 +324,15 @@ fn official_v2_cli_restores_wide_gaps_without_splitting_dates() {
     let output = run_v2("tests/fixtures/kanpo_layout/heldout-page.png", None);
     assert!(output.lines().any(|s| s == "1 決定年月日 令和8年10月2日"));
     assert!(output.lines().any(|s| s == "破産者 山口須美子"));
+}
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_restores_two_printed_fullwidth_minuses() {
+    let body = run_v2(
+        "tests/fixtures/kanpo_layout/confirmation-two-columns.png",
+        None,
+    );
+    assert!(body.contains("3－5－23"));
 }

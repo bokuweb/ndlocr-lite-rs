@@ -86,3 +86,6 @@ pub(crate) mod parenthesis_width;
 
 #[cfg(any(feature = "inference", test))]
 pub(crate) mod printed_spaces;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod printed_minus;
