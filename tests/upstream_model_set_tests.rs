@@ -280,3 +280,14 @@ fn official_v2_cli_recovers_clipped_katakana_and_preserves_final_digits() {
     assert!(second.lines().any(|s| s.ends_with("プラチナパレ")));
     assert!(second.lines().any(|s| s.ends_with("美ら桜3")));
 }
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_retains_wrapped_number_and_printed_roman_numerals() {
+    let output = run_v2("tests/fixtures/kanpo_layout/heldout-page.png", None);
+    assert!(output.contains("1972番地\n2\n"));
+    for line in ["部Ⅲ104号", "スⅢ202号", "ミングⅢタムラ101号"] {
+        assert!(output.lines().any(|s| s == line), "{line}");
+    }
+}

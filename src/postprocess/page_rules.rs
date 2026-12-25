@@ -1,12 +1,59 @@
+use crate::pipeline::connect::RecognizedLine;
+
 pub fn apply_structural_rules(lines: &[String]) -> Vec<String> {
-    // ページ装飾 (`-`, `1,` 等のページ番号・罫線片) は merge / dedup の前に
-    // 落としておく。残しておくと隣接行と結合されて見出しを汚すことがある。
-    let lines: Vec<String> = lines
-        .iter()
-        .filter(|l| !is_decoration_line(l))
-        .cloned()
-        .collect();
-    let mut out: Vec<String> = lines.iter().map(|line| clean_line(line)).collect();
+    clean_body(
+        lines
+            .iter()
+            .map(String::as_str)
+            .filter(|s| !is_decoration_line(s)),
+    )
+}
+
+pub(crate) fn apply_page_structure(lines: &[RecognizedLine]) -> Vec<String> {
+    clean_body(lines.iter().enumerate().filter_map(|(i, line)| {
+        (!is_decoration_line(&line.text) || wrapped_digits(lines, i)).then_some(line.text.as_str())
+    }))
+}
+
+// A single digit can be taller than it is wide. Infer the reading direction
+// from the two surrounding lines, not the digit's own aspect ratio.
+fn wrapped_digits(lines: &[RecognizedLine], i: usize) -> bool {
+    if i == 0 || i + 1 >= lines.len() {
+        return false;
+    }
+    let (above, line, below) = (&lines[i - 1], &lines[i], &lines[i + 1]);
+    let text = line.text.trim();
+    if !(0.98..=1.0).contains(&line.confidence)
+        || text.is_empty()
+        || !text
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '０'..='９'))
+    {
+        return false;
+    }
+    let [left, top, right, bottom] = line.bbox_xyxy.map(i64::from);
+    let h = bottom - top;
+    if h <= 0 || right <= left || right - left > 4 * h {
+        return false;
+    }
+    for neighbor in [above, below] {
+        let [x, y, r, b] = neighbor.bbox_xyxy.map(i64::from);
+        if neighbor.is_vertical
+            || !neighbor.text.chars().any(is_textual_char)
+            || (x - left).abs() > h / 2
+            || (b - y - h).abs() > h / 3
+            || r - x < h * 2
+        {
+            return false;
+        }
+    }
+    let before = top - i64::from(above.bbox_xyxy[3]);
+    let after = i64::from(below.bbox_xyxy[1]) - bottom;
+    (0..=h).contains(&before) && (0..=h).contains(&after) && (before - after).abs() <= h / 2
+}
+
+fn clean_body<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = lines.map(clean_line).collect();
     let snapshot = out.clone();
     for (idx, line) in out.iter_mut().enumerate() {
         *line = clean_line_with_context(line, snapshot.get(idx + 1).map(|s| s.as_str()));
@@ -506,6 +553,40 @@ mod tests {
                 "目次".to_string(),
                 "第1章総則".to_string(),
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod wrapped_digit_tests {
+    use super::*;
+
+    #[test]
+    fn only_aligned_body_digits_survive_decoration_filtering() {
+        let row = |text: &str, x, y| RecognizedLine {
+            text: text.into(),
+            bbox_xyxy: [x, y, x + 200, y + 30],
+            is_vertical: false,
+            confidence: 0.99,
+        };
+        let mut rows = [
+            row("整理番号", 20, 0),
+            row("2", 23, 50),
+            row("次の項目", 20, 100),
+        ];
+        rows[1].is_vertical = true;
+        rows[1].bbox_xyxy[2] = 42;
+        assert_eq!(apply_page_structure(&rows), ["整理番号", "2", "次の項目"]);
+        rows[1].confidence = 0.9;
+        assert_eq!(apply_page_structure(&rows), ["整理番号", "次の項目"]);
+        for (x, y, s) in [(100, 50, "2"), (20, 90, "2"), (20, 50, "1,")] {
+            rows[1] = row(s, x, y);
+            rows[1].bbox_xyxy[2] = x + 19;
+            assert_eq!(apply_page_structure(&rows), ["整理番号", "次の項目"]);
+        }
+        assert_eq!(
+            apply_page_structure(&[row("2", 20, 0), row("本文", 20, 50)]),
+            ["本文"]
         );
     }
 }

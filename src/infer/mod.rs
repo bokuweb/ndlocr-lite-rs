@@ -77,3 +77,6 @@ pub mod web_backend;
 
 #[cfg(any(feature = "inference", test))]
 pub(crate) mod digit_width;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod roman_numeral;

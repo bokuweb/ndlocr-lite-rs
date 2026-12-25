@@ -14,7 +14,7 @@ use crate::pipeline::crop::{BBox, crop_rgb_u8, expand_bbox_xyxy_clamped};
 use crate::pipeline::line_detections::line_recognition_regions;
 use crate::pipeline::run_page::{PageInput, run_page};
 use crate::postprocess::dict::PostprocessDict;
-use crate::postprocess::page_rules::apply_structural_rules;
+use crate::postprocess::page_rules::apply_page_structure;
 use crate::postprocess::rule_pack::RulePack;
 
 /// Options for [`recognize_page_rgb_u8`]. [`Default`] matches the `recognize-page` CLI defaults.
@@ -730,6 +730,17 @@ impl CachedPageRecognizer {
                     *result = recovered;
                 }
             }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
+                && let Some(pool) = &self.pool30
+                && let Some(recovered) =
+                    crate::infer::roman_numeral::recover(result, &line.crop, |crop| {
+                        pool.recognize_horizontal_rgb_u8(&crop.data, crop.width, crop.height)
+                    })
+            {
+                *result = recovered;
+            }
             if options.restore_digit_width
                 && !line.is_vertical
                 && let Some(text) = crate::infer::digit_width::restore(
@@ -1407,10 +1418,11 @@ pub fn recognize_page_rgb_u8(
     });
     crate::pipeline::horizontal_columns::sort(&mut recognized_lines, &columns);
     trace.lines("reading_order", &recognized_lines);
-    let mut lines: Vec<String> = recognized_lines.into_iter().map(|l| l.text).collect();
-    if options.structure_rules {
-        lines = apply_structural_rules(&lines);
-    }
+    let mut lines = if options.structure_rules {
+        apply_page_structure(&recognized_lines)
+    } else {
+        recognized_lines.into_iter().map(|l| l.text).collect()
+    };
     if let Some(pack) = options.rule_pack.as_ref() {
         lines = pack.apply(&lines);
     }
