@@ -168,6 +168,11 @@ fn official_v2_cli_recovers_a_dense_ascii_line_sent_to_the_medium_model() {
 fn official_v2_cli_preserves_both_link_prefixes_after_numbered_labels() {
     let output = run_v2("tests/fixtures/eval/images/jma_kobe_notice.png", None);
     let truth = include_str!("fixtures/eval/truth/jma_kobe_notice.txt");
+    let paths: Vec<_> = truth.lines().filter(|s| s.ends_with(".pdf")).collect();
+    assert_eq!(paths.len(), 2);
+    for path in paths {
+        assert!(output.lines().any(|line| line == path), "{path}\n{output}");
+    }
     let link = truth
         .lines()
         .find_map(|s| {

@@ -503,3 +503,48 @@ fn both_crops_must_confirm_one_missing_separator_inside_the_overlap() {
         assert!(retry(&changed[..34], &changed[17..], 0.99).is_none());
     }
 }
+
+#[test]
+fn path_reread_requires_agreement_and_preserves_existing_separators_and_numbers() {
+    let original = "archive/2024/sources/image_proiect data final.png";
+    let corrected = "archive/2024/sources/image_project_data_final.png";
+    let retry = |first: &str, second: &str, score| {
+        let mut reads = [rec(first, score), rec(second, 0.999)].into_iter();
+        recheck_path_spaces(&rec(original, 0.98), |_| Ok(reads.next().unwrap()))
+    };
+    assert_eq!(retry(corrected, corrected, 0.995).unwrap().text, corrected);
+    assert!(retry(corrected, original, 0.995).is_none());
+    assert!(retry(corrected, corrected, 0.97).is_none());
+    for wrong in [
+        "2023",
+        "image-project",
+        "image_Project",
+        "image_subject",
+        "image_product",
+    ] {
+        let candidate = if wrong == "2023" {
+            corrected.replace("2024", wrong)
+        } else {
+            corrected.replace("image_project", wrong)
+        };
+        assert!(retry(&candidate, &candidate, 0.999).is_none());
+    }
+    for s in [
+        corrected,
+        "this is a normal sentence with spaces and punctuation.",
+        "a/b_c/d e",
+    ] {
+        assert!(recheck_path_spaces(&rec(s, 0.98), |_| panic!()).is_none());
+    }
+}
+
+proptest! {
+    #[test]
+    fn path_reread_never_changes_a_digit(index in 0usize..10, step in 1u8..10) {
+        let text = "archive/0123456789/scans/report_annual summary final.png";
+        let mut candidate = text.replace(' ', "_").into_bytes();
+        candidate["archive/".len() + index] = b'0' + (index as u8 + step) % 10;
+        let candidate = String::from_utf8(candidate).unwrap();
+        prop_assert!(recheck_path_spaces(&rec(text, 0.98), |_| Ok(rec(&candidate, 0.999))).is_none());
+    }
+}

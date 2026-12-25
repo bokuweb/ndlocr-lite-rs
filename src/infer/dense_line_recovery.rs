@@ -77,6 +77,84 @@ fn consistent_shorter_run(base: &[u8], new: &[u8], run: usize) -> bool {
         && extra.iter().filter(|c| c.is_ascii_alphabetic()).count() <= 2
 }
 
+/// Keep the baseline at the bottom while varying horizontal sampling by one pixel.
+pub(crate) fn recover_path_spaces(
+    base: &RecognizeResult,
+    crop: &crate::pipeline::crop::CroppedImage,
+    mut recognize: impl FnMut(&[u8], usize, usize) -> anyhow::Result<RecognizeResult>,
+) -> Option<RecognizeResult> {
+    if crop.height < 12
+        || crop.width / crop.height < 20
+        || crop.width.checked_mul(crop.height)?.checked_mul(3)? != crop.data.len()
+    {
+        return None;
+    }
+    let top = crop.height / 8;
+    let height = crop.height + top;
+    recheck_path_spaces(base, |inset| {
+        let (width, left) = if inset {
+            (crop.width - 1, 0)
+        } else {
+            (crop.width + 1, 1)
+        };
+        let stride = width * 3;
+        let mut rgb = vec![255; height * stride];
+        for (src, dst) in crop
+            .data
+            .chunks_exact(crop.width * 3)
+            .zip(rgb.chunks_exact_mut(stride).skip(top))
+        {
+            let row = &mut dst[left * 3..];
+            row.copy_from_slice(&src[..row.len()]);
+        }
+        recognize(&rgb, width, height)
+    })
+}
+
+/// Accept only corroborated underscores in a path, optionally with one
+/// lowercase descender correction. Preserve all existing numbers and delimiters.
+fn recheck_path_spaces(
+    base: &RecognizeResult,
+    mut read: impl FnMut(bool) -> anyhow::Result<RecognizeResult>,
+) -> Option<RecognizeResult> {
+    let text = base.text.as_bytes();
+    if !(48..=100).contains(&text.len())
+        || !(0.95..=0.995).contains(&base.mean_confidence)
+        || !text.contains(&b'_')
+        || !text.contains(&b' ')
+        || text.iter().filter(|&&c| c == b'/').count() < 2
+        || !text.iter().all(|c| c.is_ascii_graphic() || *c == b' ')
+    {
+        return None;
+    }
+    let first = read(true).ok()?;
+    if first.text.len() != text.len() || !(0.98..=1.0).contains(&first.mean_confidence) {
+        return None;
+    }
+    let mut changed_letter = false;
+    for (i, (&old, new)) in text.iter().zip(first.text.bytes()).enumerate() {
+        match (old, new) {
+            (b' ', b'_')
+                if i > 0
+                    && text[i - 1].is_ascii_alphanumeric()
+                    && text.get(i + 1).is_some_and(u8::is_ascii_alphanumeric) => {}
+            (b' ', _) => return None,
+            (a, b) if a == b => {}
+            (b'i', b'j') if !changed_letter => changed_letter = true,
+            _ => return None,
+        }
+    }
+    let second = read(false).ok()?;
+    if second.text != first.text || !(0.98..=1.0).contains(&second.mean_confidence) {
+        return None;
+    }
+    let best = first.mean_confidence.max(second.mean_confidence);
+    (best >= 0.99 && best - base.mean_confidence >= 0.003).then_some(RecognizeResult {
+        text: first.text,
+        mean_confidence: first.mean_confidence.min(second.mean_confidence),
+    })
+}
+
 /// The two overlapping reads must independently support the same insertion.
 /// Neither crop may change any original byte, including case and punctuation.
 pub(crate) fn recover_ascii_separator(

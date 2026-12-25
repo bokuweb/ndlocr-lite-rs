@@ -684,7 +684,14 @@ impl CachedPageRecognizer {
                     result,
                     &line.crop,
                     |rgb, w, h| self.pool100.recognize_horizontal_rgb_u8(rgb, w, h),
-                ) {
+                )
+                .or_else(|| {
+                    crate::infer::dense_line_recovery::recover_path_spaces(
+                        result,
+                        &line.crop,
+                        |rgb, w, h| self.pool100.recognize_horizontal_rgb_u8(rgb, w, h),
+                    )
+                }) {
                     *result = recovered;
                 }
             }
