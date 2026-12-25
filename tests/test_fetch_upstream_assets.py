@@ -1,9 +1,11 @@
 """固定資産の取得と破損拒否をネットワークなしで検証する。"""
 import hashlib
+import io
+from urllib.error import HTTPError
 import importlib.util
 import tempfile
 import json
-from unittest.mock import patch
+from unittest.mock import call, patch
 import unittest
 from pathlib import Path
 
@@ -49,6 +51,48 @@ class FetchAssetsTests(unittest.TestCase):
                 [call.args for call in fetch_asset.call_args_list],
                 [(asset, Path("models"), True) for asset in manifest["assets"]],
             )
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_service_unavailable_retries_then_verifies(self, open_url, sleep):
+        url = "https://example.org/model"
+        asset = {"name": "model.onnx", "url": url, "sha256": hashlib.sha256(b"model").hexdigest()}
+        for data in (b"model", b"bad"):
+            with self.subTest(data=data), tempfile.TemporaryDirectory() as directory:
+                open_url.reset_mock()
+                sleep.reset_mock()
+                busy = HTTPError(url, 503, "busy", {}, io.BytesIO())
+                open_url.side_effect = [busy, io.BytesIO(data)]
+                target = Path(directory) / asset["name"]
+                if data == b"model":
+                    self.fetch.fetch_asset(asset, directory)
+                    self.assertEqual(target.read_bytes(), data)
+                else:
+                    with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                        self.fetch.fetch_asset(asset, directory)
+                    self.assertFalse(target.exists())
+                self.assertTrue(busy.closed)
+                self.assertEqual(open_url.call_args_list, [call(url, timeout=60)] * 2)
+                sleep.assert_called_once_with(2)
+
+    @patch("time.sleep")
+    @patch("urllib.request.urlopen")
+    def test_retry_limit_and_permanent_failure_keep_existing_file(self, open_url, sleep):
+        url = "https://example.org/model"
+        asset = {"name": "model.onnx", "url": url, "sha256": "0" * 64}
+        for code, delays in [(503, [2, 4]), (404, [])]:
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
+                target = Path(directory) / asset["name"]
+                target.write_bytes(b"existing")
+                open_url.reset_mock()
+                sleep.reset_mock()
+                errors = [HTTPError(url, code, "error", {}, None) for _ in range(len(delays) + 1)]
+                open_url.side_effect = errors
+                with self.assertRaises(HTTPError) as caught:
+                    self.fetch.fetch_asset(asset, directory)
+                self.assertIs(caught.exception, errors[-1])
+                self.assertEqual(sleep.call_args_list, [call(n) for n in delays])
+                self.assertEqual(target.read_bytes(), b"existing")
 
     def test_bad_download_preserves_existing_file(self):
         with tempfile.TemporaryDirectory() as directory:
