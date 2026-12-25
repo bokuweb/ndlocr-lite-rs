@@ -265,3 +265,18 @@ fn official_v2_cli_confirms_kana_marks_in_short_and_long_rows() {
         "{output}"
     );
 }
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_recovers_clipped_katakana_and_preserves_final_digits() {
+    let first = run_v2(
+        "tests/fixtures/kanpo_layout/confirmation-two-columns.png",
+        None,
+    );
+    assert!(first.lines().any(|s| s.ends_with("8マーレ")));
+    assert!(first.lines().any(|s| s.ends_with("66番地1")));
+    let second = run_v2("tests/fixtures/kanpo_layout/heldout-page.png", None);
+    assert!(second.lines().any(|s| s.ends_with("プラチナパレ")));
+    assert!(second.lines().any(|s| s.ends_with("美ら桜3")));
+}

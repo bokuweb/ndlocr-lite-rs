@@ -1374,6 +1374,25 @@ pub fn recognize_page_rgb_u8(
     }
     trace.lines("missing_context", &recognized_lines);
     #[cfg(feature = "inference")]
+    if options.enable_cascade
+        && let Some(pool50) = &cached_parseq.pool50
+    {
+        crate::infer::dense_line_recovery::recover_clipped_katakana(
+            &mut recognized_lines,
+            &data,
+            width,
+            height,
+            |rgb, w, h| {
+                Ok((
+                    pool50.recognize_horizontal_rgb_u8(rgb, w, h)?,
+                    cached_parseq
+                        .pool100
+                        .recognize_horizontal_rgb_u8(rgb, w, h)?,
+                ))
+            },
+        );
+    }
+    #[cfg(feature = "inference")]
     if options.enable_tcy {
         crate::infer::tate_chu_yoko::join_fragments(&mut recognized_lines);
         trace.lines("tcy_fragments", &recognized_lines);

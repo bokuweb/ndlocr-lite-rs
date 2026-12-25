@@ -602,3 +602,70 @@ fn long_mark_recheck_only_allows_an_extra_repeated_letter_before_a_digit() {
         assert!(retry(&wrong, good).is_none());
     }
 }
+
+#[test]
+fn clipped_katakana_needs_continuous_ink_and_two_matching_reads() {
+    use crate::pipeline::connect::RecognizedLine;
+    let line = RecognizedLine {
+        bbox_xyxy: [0, 0, 100, 24],
+        text: "館内のトイ1".into(),
+        confidence: 0.99,
+        is_vertical: false,
+    };
+    let mut rgb = vec![255; 120 * 24 * 3];
+    let mut lines = vec![line.clone()];
+    recover_clipped_katakana(&mut lines, &rgb, 120, 24, |_, _, _| panic!());
+    assert_eq!(lines, [line.clone()]);
+    let mut flat = rgb.clone();
+    for x in 99..112 {
+        let pos = (120 * 20 + x) * 3;
+        flat[pos..pos + 3].fill(0);
+    }
+    recover_clipped_katakana(&mut lines, &flat, 120, 24, |_, _, _| panic!());
+    for x in 99..112 {
+        let y = 20 - (x - 99) / 2;
+        let pos = (120 * y + x) * 3;
+        rgb[pos..pos + 3].fill(0);
+    }
+    let good = "館内のトイレ";
+    for (other, score) in [
+        ("館内のトイ1", 0.9999),
+        ("館内のトイロ", 0.9999),
+        (good, 0.995),
+    ] {
+        recover_clipped_katakana(&mut lines, &rgb, 120, 24, |_, _, _| {
+            Ok((rec(good, 0.9998), rec(other, score)))
+        });
+        assert_eq!(lines, [line.clone()]);
+    }
+    for wrong in ["館外のトイレ", "館内のトイロ", "館内のトイレ1"] {
+        recover_clipped_katakana(&mut lines, &rgb, 120, 24, |_, _, _| {
+            Ok((rec(wrong, 0.9998), rec(wrong, 0.9995)))
+        });
+        assert_eq!(lines, [line.clone()]);
+    }
+    recover_clipped_katakana(&mut lines, &rgb, 120, 24, |_, _, _| {
+        anyhow::bail!("unavailable")
+    });
+    assert_eq!(lines, [line.clone()]);
+    recover_clipped_katakana(&mut lines, &rgb, 120, 24, |_, w, h| {
+        assert_eq!((w, h), (118, 24));
+        Ok((rec(good, 0.9998), rec(good, 0.9995)))
+    });
+    assert_eq!(lines[0].text, good);
+    assert_eq!(lines[0].confidence, 0.9995);
+    assert_eq!(lines[0].bbox_xyxy, [0, 0, 118, 24]);
+    lines = vec![
+        line.clone(),
+        RecognizedLine {
+            bbox_xyxy: [110, 0, 120, 24],
+            text: "次".into(),
+            ..line.clone()
+        },
+    ];
+    recover_clipped_katakana(&mut lines, &rgb, 120, 24, |_, _, _| panic!());
+    lines.pop();
+    rgb[(19 * 120 + 102) * 3..(19 * 120 + 102) * 3 + 3].fill(255);
+    recover_clipped_katakana(&mut lines, &rgb, 120, 24, |_, _, _| panic!());
+    assert_eq!(lines, [line]);
+}

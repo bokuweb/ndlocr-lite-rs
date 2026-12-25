@@ -1,6 +1,90 @@
 //! 極端に圧縮された横長行の短い初回結果を、同じモデルで再確認する。
 use crate::infer::parseq::RecognizeResult;
 
+/// A truncated レ can look like 1. Require an ascending stroke across
+/// the original right edge before letting either model revisit the line.
+pub(crate) fn recover_clipped_katakana(
+    lines: &mut [crate::pipeline::connect::RecognizedLine],
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    mut read: impl FnMut(&[u8], usize, usize) -> anyhow::Result<(RecognizeResult, RecognizeResult)>,
+) {
+    use crate::pipeline::crop::{BBox, crop_rgb_u8};
+    for i in 0..lines.len() {
+        let line = &lines[i];
+        let Some(prefix) = line.text.strip_suffix('1') else {
+            continue;
+        };
+        if line.is_vertical
+            || prefix
+                .chars()
+                .rev()
+                .take_while(|c| matches!(c, 'ァ'..='ヺ' | 'ー'))
+                .take(2)
+                .count()
+                < 2
+        {
+            continue;
+        }
+        let [x, y, right, bottom] = line.bbox_xyxy;
+        if x < 0 || y < 0 || x >= right || bottom.saturating_sub(y) < 12 {
+            continue;
+        }
+        let h = bottom - y;
+        let Some(end) = right.checked_add(h / 2 + h / 4) else {
+            continue;
+        };
+        if lines.iter().any(|other| {
+            let [l, t, r, b] = other.bbox_xyxy;
+            l < end && r > right && t < bottom && b > y
+        }) {
+            continue;
+        }
+        let bounds = BBox::new(x as usize, y as usize, end as usize, bottom as usize);
+        let Ok(crop) = crop_rgb_u8(rgb, width, height, bounds) else {
+            continue;
+        };
+        if !rising_stroke_at_edge(&crop, (right - x) as usize) {
+            continue;
+        }
+        let Ok((a, b)) = read(&crop.data, crop.width, crop.height) else {
+            continue;
+        };
+        if [a.mean_confidence, b.mean_confidence]
+            .into_iter()
+            .all(|score| (0.999..=1.0).contains(&score) && score > line.confidence)
+            && a.text == b.text
+            && a.text.strip_suffix('レ') == Some(prefix)
+        {
+            lines[i].text = a.text;
+            lines[i].confidence = a.mean_confidence.min(b.mean_confidence);
+            lines[i].bbox_xyxy[2] = end;
+        }
+    }
+}
+
+fn rising_stroke_at_edge(crop: &crate::pipeline::crop::CroppedImage, edge: usize) -> bool {
+    let ink_bottom = |x: usize| {
+        (crop.height / 2..crop.height).rev().find(|&y| {
+            let start = (y * crop.width + x) * 3;
+            crop.data[start..start + 3].iter().all(|&v| v < 160)
+        })
+    };
+    let Some(start) = ink_bottom(edge - 1) else {
+        return false;
+    };
+    let mut prev = start;
+    for x in edge..edge + crop.height / 4 {
+        let Some(y) = ink_bottom(x) else { return false };
+        if y.abs_diff(prev) > 1 {
+            return false;
+        }
+        prev = y;
+    }
+    start.saturating_sub(prev) >= (crop.height / 12).max(2)
+}
+
 /// Check an overlong letter run in a compact ASCII line using two vertical margins.
 pub(crate) fn recheck_repeated_ascii(
     base: &RecognizeResult,
