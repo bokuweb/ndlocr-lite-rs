@@ -334,5 +334,5 @@ fn official_v2_cli_restores_two_printed_fullwidth_minuses() {
         "tests/fixtures/kanpo_layout/confirmation-two-columns.png",
         None,
     );
-    assert!(body.contains("3－5－23"));
+    assert!(body.contains("3－5－23 梅の"));
 }

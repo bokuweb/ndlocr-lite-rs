@@ -51,10 +51,12 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
         {
             1
         } else {
-            let Some(n) = cell_count(span, h) else { break };
-            if !rest.chars().take(n).all(japanese) {
+            let Some(n) = cell_count(span, h)
+                .filter(|&n| rest.chars().take(n).all(japanese))
+                .or_else(|| suffix_boundary(rest, span.len(), &ink[x..], h))
+            else {
                 break;
-            }
+            };
             n
         };
         let Some((at, next)) = rest.char_indices().nth(count) else {
@@ -73,6 +75,45 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     }
     output.push_str(rest);
     Some(output)
+}
+
+// Mixed digit widths make the left group's cell count ambiguous. Use the
+// last Japanese group only when its boundary also fits the preceding text.
+fn suffix_boundary(text: &str, left: usize, tail: &[bool], h: usize) -> Option<usize> {
+    let end = tail.iter().rposition(|&v| v)? + 1;
+    let tail = &tail[..end];
+    if tail.len() > 6 * h + h / 2 || tail.split(|&v| v).any(|gap| gap.len() >= h) {
+        return None;
+    }
+    let n = cell_count(tail, h)?;
+    if n > 6 {
+        return None;
+    }
+    let (at, _) = text.char_indices().rev().nth(n - 1)?;
+    let (prefix, suffix) = text.split_at(at);
+    if !suffix.chars().all(japanese) {
+        return None;
+    }
+    let mut digits = 0;
+    let mut wide = 0;
+    for c in prefix.chars() {
+        if c.is_ascii_digit() {
+            digits += 1;
+        } else if japanese(c) || c == '－' {
+            wide += 1;
+        } else {
+            return None;
+        }
+    }
+    let cells = left as f64 / h as f64;
+    if digits == 0
+        || !prefix.chars().any(japanese)
+        || cells < 0.82 * wide as f64 + 0.4 * digits as f64
+        || cells > 1.13 * (wide + digits) as f64
+    {
+        return None;
+    }
+    Some(wide + digits)
 }
 
 // Check pitch only over short spans to limit accumulated alignment error.
@@ -137,6 +178,39 @@ mod tests {
     fn expanded_tracking_is_not_word_spacing() {
         let crop = sample(&[30, 36, 30, 36, 30, 36, 30], 32);
         assert!(restore("会場案内", &crop).is_none());
+    }
+
+    #[test]
+    fn recover_a_japanese_suffix_after_mixed_width_numbers() {
+        // 北館12階 has three full cells and two narrow digits.
+        let crop = sample(&[30, 2, 30, 2, 14, 2, 14, 2, 30, 36, 30, 2, 30, 65], 32);
+        assert_eq!(
+            restore("北館12階受付", &crop).as_deref(),
+            Some("北館12階 受付")
+        );
+        for text in [
+            "北館12階3号",
+            "北館12階 受付",
+            "北館12階1階受付",
+            "12345受付",
+        ] {
+            assert_eq!(restore(text, &crop), None);
+        }
+        for suffix in [&[62][..], &[30, 36, 30], &[30, 2, 30, 36, 30]] {
+            let mut widths = vec![30, 2, 30, 2, 14, 2, 14, 2, 30, 36];
+            widths.extend(suffix);
+            assert_eq!(restore("北館12階受付", &sample(&widths, 32)), None);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn suffix_alignment_keeps_prior_gaps_and_all_digits(h in 22usize..60, n in 10u8..100) {
+            let a = h-2;
+            let crop = sample(&[a,2,a,h,a,2,a,2,h/2-2,2,h/2-2,2,a,h,a,2,a],h);
+            let text = format!("会場北館{n}階受付");
+            prop_assert_eq!(restore(&text,&crop),Some(format!("会場 北館{n}階 受付")));
+        }
     }
 
     proptest! {
