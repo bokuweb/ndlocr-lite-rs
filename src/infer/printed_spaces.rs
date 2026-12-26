@@ -1,4 +1,5 @@
 //! Recover internal spaces supported by blank columns in horizontal Japanese print.
+mod decimal;
 use crate::pipeline::crop::CroppedImage;
 
 fn japanese(c: char) -> bool {
@@ -11,8 +12,17 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
         return None;
     }
     let first = text.chars().next()?;
-    if matches!(first, '●' | '•' | '・' | '①'..='⑳') {
-        return list_marker(text, crop, first);
+    let marker = matches!(first, '●' | '•' | '・' | '①'..='⑳');
+    if marker || text.contains('.') {
+        let marked = if marker {
+            list_marker(text, crop, first)
+        } else {
+            None
+        };
+        if text.contains('.') {
+            return decimal::restore(marked.as_deref().unwrap_or(text), crop).or(marked);
+        }
+        return marked;
     }
     if !text
         .chars()
@@ -222,6 +232,51 @@ mod tests {
             }
         }
         crop
+    }
+
+    fn decimal(left: usize, right: usize, baseline: usize) -> CroppedImage {
+        let mut crop = sample(&[20, left, 11, 3, 3, 3, 11, right, 20], 24);
+        for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+            if !(3..21).contains(&y) {
+                row[(20 + left) * 3..(51 + left) * 3].fill(255);
+            }
+            if !(baseline..baseline + 3).contains(&y) {
+                row[(34 + left) * 3..(37 + left) * 3].fill(255);
+            }
+        }
+        crop
+    }
+
+    #[test]
+    fn decimal_spaces_require_matching_image_evidence() {
+        let crop = decimal(9, 9, 18);
+        assert_eq!(restore("値2.5倍", &crop).as_deref(), Some("値 2.5 倍"));
+        assert_eq!(
+            restore("版A 2.5以降", &crop).as_deref(),
+            Some("版A 2.5 以降")
+        );
+        assert_eq!(restore("値2.5、次", &crop).as_deref(), Some("値 2.5、次"));
+        for t in [
+            "値 2.5 倍",
+            "値12.5倍",
+            "値2.50倍",
+            "値2.5.1倍",
+            "値2.5と3.5倍",
+            "参照https://a/2.5倍",
+        ] {
+            assert_eq!(restore(t, &crop), None);
+        }
+        assert_eq!(restore("値2.5倍", &decimal(9, 9, 10)), None);
+    }
+
+    proptest! {
+        #[test]
+        fn decimal_gaps_are_independent(l in 1usize..18,r in 1usize..18,a in 0u8..10,b in 0u8..10) {
+            let text = format!("約{a}.{b}回");
+            let result=restore(&text,&decimal(l,r,18)).unwrap_or(text);
+            let space=|gap| if gap>=8 {" "}else{""};
+            prop_assert_eq!(result,format!("約{}{a}.{b}{}回",space(l),space(r)));
+        }
     }
 
     #[test]

@@ -268,9 +268,10 @@ fn official_v2_cli_confirms_kana_marks_in_short_and_long_rows() {
         "{output}"
     );
     assert!(
-        output.lines().any(
-            |line| line.starts_with("・WCAG 2.1以降") && line.ends_with("アクセシビリティ改善")
-        ),
+        output
+            .lines()
+            .any(|line| line.starts_with("・WCAG 2.1 以降")
+                && line.ends_with("アクセシビリティ改善")),
         "{output}"
     );
 }
@@ -311,6 +312,8 @@ fn official_v2_cli_preserves_celsius_after_integer_and_decimal_values() {
         body.lines().filter(|line| line.starts_with("● ")).count(),
         4
     );
+    assert!(body.contains("約 2.8 回"));
+    assert!(body.contains("約 5.3 回"));
     assert_eq!(body.matches("℃").count(), 5);
     assert_eq!(body.matches("2℃上昇").count(), 2);
     assert_eq!(body.matches("4℃上昇").count(), 2);
