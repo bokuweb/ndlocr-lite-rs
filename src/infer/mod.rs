@@ -74,3 +74,18 @@ pub(crate) mod execution;
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub mod web_backend;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod digit_width;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod roman_numeral;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod parenthesis_width;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod printed_spaces;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod printed_minus;

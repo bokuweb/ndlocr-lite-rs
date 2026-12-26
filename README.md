@@ -164,10 +164,17 @@ pass `modelSet: 'v2'` to `createRecognizer` and serve the fetched files from
 `modelBaseUrl`. The default model bundle is v1.
 
 Use `recognize-page --enable-tcy` to recheck horizontal letters and digits
-embedded in vertical text. Both recognition commands accept
+embedded in vertical text. It also joins [split columns](docs/tcy-fragments.md)
+and checks truncated endings with a second model. Both recognition commands accept
 `--character-inclusion` to apply the upstream character mapping to output.
 Browser OCR exposes the same opt-ins as `enableTcy` and `characterInclusion`.
 See [the follow-up evaluation](docs/upstream-v2-followup.md) for results and examples.
+
+For evenly spaced Japanese text, `recognize-page --restore-digit-width`
+(Rust `PageOptions::restore_digit_width`) uses glyph spacing to infer fullwidth
+digits. It is off by default. For documents that consistently use fullwidth
+parentheses and hyphens, `--rule-pack docs/rule_pack.kanpo-width.yaml` converts
+these symbols everywhere, including in URLs. See [evaluation and limitations](docs/width-recovery.md).
 
 Reusable horizontal-line preprocessing is available through
 `pipeline::line_chunks::split_line`; both simple line detectors preserve nearby

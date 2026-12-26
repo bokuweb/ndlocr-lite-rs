@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::cli::{Cli, Command, LineOrientation, MockPageArgs, RecognizePageArgs};
 #[cfg(feature = "inference")]
 use crate::infer::cached::{ParseqPool, default_parseq_parallelism};
+#[cfg(feature = "inference")]
+use crate::infer::tate_chu_yoko::Read as TcyRead;
 use crate::infer::{deim, parseq};
 use crate::output::artifacts::save_page_artifacts;
 use crate::output::docx::save_text_as_docx;
@@ -12,7 +14,7 @@ use crate::pipeline::crop::{BBox, crop_rgb_u8, expand_bbox_xyxy_clamped};
 use crate::pipeline::line_detections::line_recognition_regions;
 use crate::pipeline::run_page::{PageInput, run_page};
 use crate::postprocess::dict::PostprocessDict;
-use crate::postprocess::page_rules::apply_structural_rules;
+use crate::postprocess::page_rules::apply_page_structure;
 use crate::postprocess::rule_pack::RulePack;
 
 /// Options for [`recognize_page_rgb_u8`]. [`Default`] matches the `recognize-page` CLI defaults.
@@ -31,6 +33,7 @@ pub struct PageOptions {
     pub min_line_confidence: f32,
     pub enable_cascade: bool,
     pub enable_tcy: bool,
+    pub restore_digit_width: bool,
     pub cascade_threshold_30_to_50: usize,
     pub cascade_threshold_50_to_100: usize,
     pub split_long_lines: bool,
@@ -62,6 +65,7 @@ impl Default for PageOptions {
             min_line_confidence: 0.30,
             enable_cascade: true,
             enable_tcy: false,
+            restore_digit_width: false,
             cascade_threshold_30_to_50: 25,
             cascade_threshold_50_to_100: 45,
             split_long_lines: true,
@@ -116,6 +120,7 @@ impl RecognizePageArgs {
             min_line_confidence: self.min_line_confidence,
             enable_cascade: self.enable_cascade,
             enable_tcy: self.enable_tcy,
+            restore_digit_width: self.restore_digit_width,
             cascade_threshold_30_to_50: self.cascade_threshold_30_to_50,
             cascade_threshold_50_to_100: self.cascade_threshold_50_to_100,
             split_long_lines: self.split_long_lines,
@@ -663,6 +668,126 @@ impl CachedPageRecognizer {
             {
                 *result = rechecked;
             }
+            if options.enable_cascade && isolated && !line.is_vertical {
+                let crop = &line.crop;
+                let bucket = normalize_pred_char_bucket(line.pred_char_count);
+                if (bucket == 3.0 || bucket == 2.0)
+                    && crop.height >= 12
+                    && crop.width / crop.height >= 16
+                    && let Some(pool50) = &self.pool50
+                {
+                    let long = bucket == 2.0;
+                    let first = if long { &self.pool100 } else { pool50 };
+                    if let Some(confirmed) = crate::infer::dense_line_recovery::confirm_kana_marks(
+                        result,
+                        long,
+                        || first.recognize_horizontal_rgb_u8(&crop.data, crop.width, crop.height),
+                        || {
+                            if !long {
+                                return self.pool100.recognize_horizontal_rgb_u8(
+                                    &crop.data,
+                                    crop.width,
+                                    crop.height,
+                                );
+                            }
+                            let pad = crop.height / 12;
+                            let margin = crop.width * pad * 3;
+                            let mut data = vec![255; crop.data.len() + 2 * margin];
+                            data[margin..margin + crop.data.len()].copy_from_slice(&crop.data);
+                            self.pool100.recognize_horizontal_rgb_u8(
+                                &data,
+                                crop.width,
+                                crop.height + 2 * pad,
+                            )
+                        },
+                    ) {
+                        *result = confirmed;
+                    }
+                }
+                if normalize_pred_char_bucket(line.pred_char_count) == 2.0
+                    && let Some(pool) = &self.pool50
+                    && let Some(rechecked) =
+                        crate::infer::dense_line_recovery::recheck_repeated_ascii(
+                            result,
+                            &line.crop,
+                            |rgb, w, h| pool.recognize_horizontal_rgb_u8(rgb, w, h),
+                        )
+                {
+                    *result = rechecked;
+                }
+                if let Some(recovered) = crate::infer::dense_line_recovery::recover_ascii_separator(
+                    result,
+                    &line.crop,
+                    |rgb, w, h| self.pool100.recognize_horizontal_rgb_u8(rgb, w, h),
+                )
+                .or_else(|| {
+                    crate::infer::dense_line_recovery::recover_path_spaces(
+                        result,
+                        &line.crop,
+                        |rgb, w, h| self.pool100.recognize_horizontal_rgb_u8(rgb, w, h),
+                    )
+                }) {
+                    *result = recovered;
+                }
+            }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
+                && let Some(pool) = &self.pool30
+                && let Some(recovered) =
+                    crate::infer::roman_numeral::recover(result, &line.crop, |crop| {
+                        pool.recognize_horizontal_rgb_u8(&crop.data, crop.width, crop.height)
+                    })
+            {
+                *result = recovered;
+            }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
+                && let Some(recovered) =
+                    crate::pipeline::printed_celsius::recover(result, &line.crop, |crop| {
+                        self.pool100.recognize_horizontal_rgb_u8(
+                            &crop.data,
+                            crop.width,
+                            crop.height,
+                        )
+                    })
+            {
+                *result = recovered;
+            }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
+                && let Some(text) =
+                    crate::infer::parenthesis_width::restore(&result.text, &line.crop)
+            {
+                result.text = text;
+            }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
+                && let Some(text) = crate::infer::printed_minus::restore(&result.text, &line.crop)
+            {
+                result.text = text;
+            }
+            if options.restore_digit_width
+                && !line.is_vertical
+                && let Some(text) = crate::infer::digit_width::restore(
+                    &result.text,
+                    &line.crop,
+                    options.binarize_threshold,
+                )
+            {
+                result.text = text;
+            }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
+                && (0.98..=1.0).contains(&result.mean_confidence)
+                && let Some(text) = crate::infer::printed_spaces::restore(&result.text, &line.crop)
+            {
+                result.text = text;
+            }
             if options.enable_tcy
                 && isolated
                 && line.is_vertical
@@ -672,15 +797,21 @@ impl CachedPageRecognizer {
                     line.crop.width,
                     line.crop.height,
                     options.binarize_threshold,
-                    |crop, orientation| match orientation {
-                        parseq::ParseqOrientation::Horizontal => self
-                            .pool30
-                            .as_ref()
-                            .unwrap_or(&self.pool100)
-                            .recognize_horizontal_rgb_u8(&crop.data, crop.width, crop.height),
-                        parseq::ParseqOrientation::Auto => {
-                            self.pool100
-                                .recognize_rgb_u8(&crop.data, crop.width, crop.height)
+                    |crop, pass| {
+                        let pool = match pass {
+                            TcyRead::Horizontal => self.pool30.as_ref().unwrap_or(&self.pool100),
+                            TcyRead::Vertical => &self.pool100,
+                            TcyRead::ConfirmHorizontal | TcyRead::ConfirmVertical => self
+                                .pool50
+                                .as_ref()
+                                .ok_or_else(|| anyhow::anyhow!("missing TCY confirmation model"))?,
+                        };
+                        match pass {
+                            TcyRead::Horizontal | TcyRead::ConfirmHorizontal => pool
+                                .recognize_horizontal_rgb_u8(&crop.data, crop.width, crop.height),
+                            TcyRead::Vertical | TcyRead::ConfirmVertical => {
+                                pool.recognize_rgb_u8(&crop.data, crop.width, crop.height)
+                            }
                         }
                     },
                 )
@@ -978,6 +1109,7 @@ pub fn recognize_page_rgb_u8(
             "binarize_threshold": options.binarize_threshold,
             "quality_boost": options.quality_boost,
             "enable_tcy": options.enable_tcy,
+            "restore_digit_width": options.restore_digit_width,
             "structure_rules": options.structure_rules,
             "character_inclusion": options.character_inclusion,
         })
@@ -1289,6 +1421,30 @@ pub fn recognize_page_rgb_u8(
         }
     }
     trace.lines("missing_context", &recognized_lines);
+    #[cfg(feature = "inference")]
+    if options.enable_cascade
+        && let Some(pool50) = &cached_parseq.pool50
+    {
+        crate::infer::dense_line_recovery::recover_clipped_katakana(
+            &mut recognized_lines,
+            &data,
+            width,
+            height,
+            |rgb, w, h| {
+                Ok((
+                    pool50.recognize_horizontal_rgb_u8(rgb, w, h)?,
+                    cached_parseq
+                        .pool100
+                        .recognize_horizontal_rgb_u8(rgb, w, h)?,
+                ))
+            },
+        );
+    }
+    #[cfg(feature = "inference")]
+    if options.enable_tcy {
+        crate::infer::tate_chu_yoko::join_fragments(&mut recognized_lines);
+        trace.lines("tcy_fragments", &recognized_lines);
+    }
     if let Some(dict) = options.post_dict.as_ref() {
         for line in &mut recognized_lines {
             line.text = dict.apply(&line.text);
@@ -1299,10 +1455,11 @@ pub fn recognize_page_rgb_u8(
     });
     crate::pipeline::horizontal_columns::sort(&mut recognized_lines, &columns);
     trace.lines("reading_order", &recognized_lines);
-    let mut lines: Vec<String> = recognized_lines.into_iter().map(|l| l.text).collect();
-    if options.structure_rules {
-        lines = apply_structural_rules(&lines);
-    }
+    let mut lines = if options.structure_rules {
+        apply_page_structure(&recognized_lines)
+    } else {
+        recognized_lines.into_iter().map(|l| l.text).collect()
+    };
     if let Some(pack) = options.rule_pack.as_ref() {
         lines = pack.apply(&lines);
     }

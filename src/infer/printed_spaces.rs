@@ -1,0 +1,458 @@
+//! Recover internal spaces supported by blank columns in horizontal Japanese print.
+mod numbers;
+use crate::pipeline::crop::CroppedImage;
+
+fn japanese(c: char) -> bool {
+    matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | 'ー' | '一'..='鿿' | '々')
+}
+
+pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
+    let (w, h) = (crop.width, crop.height);
+    if h < 16 || w / h < 2 || w.checked_mul(h)?.checked_mul(3)? != crop.data.len() {
+        return None;
+    }
+    let restored = restore_groups(text, crop);
+    numbers::integers(restored.as_deref().unwrap_or(text), crop).or(restored)
+}
+
+fn restore_groups(text: &str, crop: &CroppedImage) -> Option<String> {
+    let (w, h) = (crop.width, crop.height);
+    let first = text.chars().next()?;
+    let marker = matches!(first, '●' | '•' | '・' | '①'..='⑳');
+    if marker || text.contains('.') {
+        let marked = if marker {
+            list_marker(text, crop, first)
+        } else {
+            None
+        };
+        if text.contains('.') {
+            return numbers::decimals(marked.as_deref().unwrap_or(text), crop).or(marked);
+        }
+        return marked;
+    }
+    if !text
+        .chars()
+        .all(|c| japanese(c) || c.is_ascii_digit() || "、。－-（）".contains(c))
+        || !text.chars().any(japanese)
+    {
+        return None;
+    }
+    let ink: Vec<bool> = (0..w)
+        .map(|x| {
+            (0..h).any(|y| {
+                let i = (y * w + x) * 3;
+                crop.data[i..i + 3].iter().all(|&c| c < 160)
+            })
+        })
+        .collect();
+    let mut start = ink.iter().position(|&v| v)?;
+    let mut x = start;
+    let mut rest = text;
+    let mut output = String::new();
+    while x < w {
+        if ink[x] {
+            x += 1;
+            continue;
+        }
+        let end = x;
+        while x < w && !ink[x] {
+            x += 1;
+        }
+        if x - end < h {
+            continue;
+        }
+        if x == w || x - end > h * 5 / 2 {
+            break;
+        }
+        let span = &ink[start..end];
+        let count = if output.is_empty()
+            && rest.starts_with(|c: char| c.is_ascii_digit())
+            && span.len() * 5 < h * 4
+        {
+            1
+        } else {
+            let Some(n) = cell_count(span, h)
+                .filter(|&n| rest.chars().take(n).all(japanese))
+                .or_else(|| suffix_boundary(rest, span.len(), &ink[x..], h))
+            else {
+                break;
+            };
+            n
+        };
+        let Some((at, next)) = rest.char_indices().nth(count) else {
+            break;
+        };
+        if !japanese(next) {
+            break;
+        }
+        output.push_str(&rest[..at]);
+        output.push(' ');
+        rest = &rest[at..];
+        start = x;
+    }
+    if output.is_empty() {
+        return None;
+    }
+    output.push_str(rest);
+    Some(output)
+}
+
+// The leading mark must be a single compact group separated from the text.
+// A small Japanese middle dot alone is not evidence of a list.
+fn list_marker(text: &str, crop: &CroppedImage, mut mark: char) -> Option<String> {
+    let body = &text[mark.len_utf8()..];
+    if !body.chars().next()?.is_alphanumeric() || !body.chars().any(japanese) {
+        return None;
+    }
+    let h = crop.height;
+    let ink = |x: usize, y: usize| {
+        let i = (y * crop.width + x) * 3;
+        crop.data[i..i + 3].iter().all(|&v| v < 160)
+    };
+    let occupied = |&x: &usize| (0..h).any(|y| ink(x, y));
+    let mut columns = 0..crop.width.min(4 * h);
+    let left = columns.find(occupied)?;
+    let end = columns.find(|x| !occupied(x))?;
+    let gap = columns.find(occupied)? - end;
+    if gap * 2 < h || gap > h * 2 {
+        return None;
+    }
+    let size = match mark {
+        '①'..='⑳' => 0.7..=1.15,
+        '●' => 0.45..=1.0,
+        '・' if gap < h => return None,
+        _ => 0.27..=0.5,
+    };
+    let width = end - left;
+    if !size.contains(&(width as f64 / h as f64)) {
+        return None;
+    }
+    let (mut top, mut bottom, mut area) = (h, 0, 0);
+    for y in 0..h {
+        for x in left..end {
+            if ink(x, y) {
+                top = top.min(y);
+                bottom = y + 1;
+                area += 1;
+            }
+        }
+    }
+    let height = bottom - top;
+    if !size.contains(&(height as f64 / h as f64)) || (top + bottom).abs_diff(h) > h / 3 {
+        return None;
+    }
+    if mark == '・' {
+        if area * 5 < width * height * 3 || width.abs_diff(height) > h / 8 {
+            return None;
+        }
+        mark = '•';
+    }
+    Some(format!("{mark} {body}"))
+}
+
+// Mixed digit widths make the left group's cell count ambiguous. Use the
+// last Japanese group only when its boundary also fits the preceding text.
+fn suffix_boundary(text: &str, left: usize, tail: &[bool], h: usize) -> Option<usize> {
+    let end = tail.iter().rposition(|&v| v)? + 1;
+    let tail = &tail[..end];
+    if tail.len() > 6 * h + h / 2 || tail.split(|&v| v).any(|gap| gap.len() >= h) {
+        return None;
+    }
+    let n = cell_count(tail, h)?;
+    if n > 6 {
+        return None;
+    }
+    let (at, _) = text.char_indices().rev().nth(n - 1)?;
+    let (prefix, suffix) = text.split_at(at);
+    if !suffix.chars().all(japanese) {
+        return None;
+    }
+    let mut digits = 0;
+    let mut wide = 0;
+    for c in prefix.chars() {
+        if c.is_ascii_digit() {
+            digits += 1;
+        } else if japanese(c) || c == '－' {
+            wide += 1;
+        } else {
+            return None;
+        }
+    }
+    let cells = left as f64 / h as f64;
+    if digits < 2
+        || !prefix.chars().any(japanese)
+        || cells < 0.82 * wide as f64 + 0.4 * digits as f64
+        || cells > 1.13 * (wide + digits) as f64
+    {
+        return None;
+    }
+    Some(wide + digits)
+}
+
+// Check pitch only over short spans to limit accumulated alignment error.
+fn cell_count(ink: &[bool], height: usize) -> Option<usize> {
+    let n = (ink.len() + height / 2) / height;
+    // A single isolated glyph can be part of a widely tracked heading.
+    if !(2..=10).contains(&n) {
+        return None;
+    }
+    let pitch = ink.len() as f64 / n as f64;
+    if !(0.82..=1.13).contains(&(pitch / height as f64)) {
+        return None;
+    }
+    for i in 0..n {
+        let left = i * ink.len() / n;
+        let right = (i + 1) * ink.len() / n;
+        let margin = height / 8;
+        if !ink[left + margin..right - margin].contains(&true)
+            || (i > 0 && !ink[left - margin..=left + margin].contains(&false))
+        {
+            return None;
+        }
+    }
+    Some(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn sample(widths: &[usize], h: usize) -> CroppedImage {
+        let mut row = Vec::new();
+        for (i, &w) in widths.iter().enumerate() {
+            row.extend(vec![if i % 2 == 0 { 0 } else { 255 }; w * 3]);
+        }
+        CroppedImage {
+            width: row.len() / 3,
+            height: h,
+            data: row.repeat(h),
+        }
+    }
+
+    fn marker(h: usize, size: usize, gap: usize) -> CroppedImage {
+        let mut crop = sample(&[size, gap, h, 2, h], h);
+        for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+            if !(h / 2 - size / 2..h / 2 - size / 2 + size).contains(&y) {
+                row[..size * 3].fill(255);
+            }
+        }
+        crop
+    }
+
+    fn decimal(left: usize, right: usize, baseline: usize) -> CroppedImage {
+        let mut crop = sample(&[20, left, 11, 3, 3, 3, 11, right, 20], 24);
+        for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+            if !(3..21).contains(&y) {
+                row[(20 + left) * 3..(51 + left) * 3].fill(255);
+            }
+            if !(baseline..baseline + 3).contains(&y) {
+                row[(34 + left) * 3..(37 + left) * 3].fill(255);
+            }
+        }
+        crop
+    }
+
+    fn grouped_number(n: usize, gap: usize) -> CroppedImage {
+        let mut widths = vec![22, gap];
+        for _ in 0..n {
+            widths.extend([10, 3]);
+        }
+        *widths.last_mut().unwrap() = gap;
+        widths.push(22);
+        let mut crop = sample(&widths, 24);
+        let end = crop.width - 22;
+        for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+            if !(3..21).contains(&y) {
+                row[22 * 3..end * 3].fill(255);
+            }
+        }
+        crop
+    }
+
+    #[test]
+    fn standalone_integer_is_not_a_spacing_candidate() {
+        let mut crop = sample(&[10, 3, 10, 3, 10, 3, 10], 24);
+        for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+            if !(3..21).contains(&y) {
+                row.fill(255);
+            }
+        }
+        assert_eq!(restore("1234", &crop), None);
+    }
+
+    #[test]
+    fn integer_spacing_requires_matching_digits_and_clear_boundaries() {
+        let crop = grouped_number(3, 9);
+        assert_eq!(restore("計123件", &crop).as_deref(), Some("計 123 件"));
+        for text in [
+            "計 123 件",
+            "計1234件",
+            "計123件中456件",
+            "番号A123件",
+            "値123.5倍",
+            "計1,123件",
+            "市123-4567",
+            "参照https://例123件",
+        ] {
+            assert_eq!(restore(text, &crop), None);
+        }
+        assert_eq!(restore("計123件", &grouped_number(3, 4)), None);
+        assert_eq!(restore("計123件", &grouped_number(4, 9)), None);
+    }
+
+    proptest! {
+        #[test]
+        fn integer_spacing_preserves_all_digits(n in 100u16..10000, gap in 1usize..30) {
+            let text=format!("全{n}枚");
+            let result=restore(&text,&grouped_number(n.to_string().len(),gap));
+            let expected=(8..=24).contains(&gap).then(||format!("全 {n} 枚"));
+            prop_assert_eq!(result,expected);
+        }
+    }
+
+    #[test]
+    fn decimal_spaces_require_matching_image_evidence() {
+        let crop = decimal(9, 9, 18);
+        assert_eq!(restore("値2.5倍", &crop).as_deref(), Some("値 2.5 倍"));
+        assert_eq!(
+            restore("版A 2.5以降", &crop).as_deref(),
+            Some("版A 2.5 以降")
+        );
+        assert_eq!(restore("値2.5、次", &crop).as_deref(), Some("値 2.5、次"));
+        for t in [
+            "値 2.5 倍",
+            "値12.5倍",
+            "値2.50倍",
+            "値2.5.1倍",
+            "値2.5と3.5倍",
+            "参照https://a/2.5倍",
+        ] {
+            assert_eq!(restore(t, &crop), None);
+        }
+        assert_eq!(restore("値2.5倍", &decimal(9, 9, 10)), None);
+    }
+
+    proptest! {
+        #[test]
+        fn decimal_gaps_are_independent(l in 1usize..18,r in 1usize..18,a in 0u8..10,b in 0u8..10) {
+            let text = format!("約{a}.{b}回");
+            let result=restore(&text,&decimal(l,r,18)).unwrap_or(text);
+            let space=|gap| if gap>=8 {" "}else{""};
+            prop_assert_eq!(result,format!("約{}{a}.{b}{}回",space(l),space(r)));
+        }
+    }
+
+    #[test]
+    fn separated_markers_keep_the_original_body() {
+        for (s, size, expected) in [
+            ("●案内", 16, "● 案内"),
+            ("③ABCの説明", 22, "③ ABCの説明"),
+            ("・資料", 9, "• 資料"),
+            ("•資料", 9, "• 資料"),
+        ] {
+            let crop = marker(24, size, 30);
+            assert_eq!(restore(s, &crop).as_deref(), Some(expected));
+            assert_eq!(restore(expected, &crop), None);
+        }
+        for (s, size, gap) in [
+            ("・連絡", 4, 30),
+            ("・連絡", 9, 16),
+            ("●案内", 16, 5),
+            ("①案内", 22, 50),
+            ("案内・資料", 9, 30),
+            ("①", 22, 30),
+            ("●　案内", 16, 30),
+        ] {
+            assert_eq!(restore(s, &marker(24, size, gap)), None);
+        }
+        assert_eq!(restore("・連絡", &sample(&[9, 30, 22], 24)), None);
+    }
+
+    proptest! {
+        #[test]
+        fn circled_number_spacing_scales_with_the_line(h in 18usize..60, gap in 1usize..130, n in 0u32..20) {
+            let mark=char::from_u32(0x2460+n).unwrap();
+            let result=restore(&format!("{mark}項目"),&marker(h,h-2,gap));
+            let expected=(gap*2>=h && gap<=h*2).then(||format!("{mark} 項目"));
+            prop_assert_eq!(result,expected);
+        }
+    }
+
+    #[test]
+    fn map_multiple_gaps_without_touching_the_remaining_text() {
+        let crop = sample(&[9, 43, 29, 3, 30, 38, 28, 4, 29, 3, 29], 32);
+        assert_eq!(restore("2受付北入口", &crop).unwrap(), "2 受付 北入口");
+        for text in ["2 受付北入口", "2AB北入口", "21号北入口", "2"] {
+            assert!(restore(text, &crop).is_none());
+        }
+        for widths in [
+            &[27, 3, 30, 25, 30][..],
+            &[62, 36, 30],
+            &[28, 96, 30],
+            &[28, 36, 0],
+        ] {
+            assert!(restore("会場名", &sample(widths, 32)).is_none());
+        }
+    }
+
+    #[test]
+    fn expanded_tracking_is_not_word_spacing() {
+        let crop = sample(&[30, 36, 30, 36, 30, 36, 30], 32);
+        assert!(restore("会場案内", &crop).is_none());
+    }
+
+    #[test]
+    fn a_single_digit_in_a_heading_does_not_trigger_suffix_alignment() {
+        let crop = sample(&[30, 2, 24, 2, 30, 36, 30, 2, 30], 32);
+        assert_eq!(restore("第2部概要", &crop), None);
+    }
+
+    #[test]
+    fn recover_a_japanese_suffix_after_mixed_width_numbers() {
+        // 北館12階 has three full cells and two narrow digits.
+        let crop = sample(&[30, 2, 30, 2, 14, 2, 14, 2, 30, 36, 30, 2, 30, 65], 32);
+        assert_eq!(
+            restore("北館12階受付", &crop).as_deref(),
+            Some("北館12階 受付")
+        );
+        for text in [
+            "北館12階3号",
+            "北館12階 受付",
+            "北館12階1階受付",
+            "12345受付",
+        ] {
+            assert_eq!(restore(text, &crop), None);
+        }
+        for suffix in [&[62][..], &[30, 36, 30], &[30, 2, 30, 36, 30]] {
+            let mut widths = vec![30, 2, 30, 2, 14, 2, 14, 2, 30, 36];
+            widths.extend(suffix);
+            assert_eq!(restore("北館12階受付", &sample(&widths, 32)), None);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn suffix_alignment_keeps_prior_gaps_and_all_digits(h in 22usize..60, n in 10u8..100) {
+            let a = h-2;
+            let crop = sample(&[a,2,a,h,a,2,a,2,h/2-2,2,h/2-2,2,a,h,a,2,a],h);
+            let text = format!("会場北館{n}階受付");
+            prop_assert_eq!(restore(&text,&crop),Some(format!("会場 北館{n}階 受付")));
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn scale_and_spacing_preserve_the_original_characters(h in 20usize..60, gap in 0usize..120) {
+            let crop=sample(&[h-2,2,h-2,gap,h-2,2,h-2],h);
+            let text="会場案内";
+            let result=restore(text,&crop).unwrap_or_else(||text.into());
+            prop_assert_eq!(result.replace(' ', ""), text);
+            if gap<h || gap>h*5/2 {
+                prop_assert_eq!(result,text);
+            } else {
+                prop_assert_eq!(result,"会場 案内");
+            }
+        }
+    }
+}

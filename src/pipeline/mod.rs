@@ -35,3 +35,6 @@ pub(crate) mod band_text_support;
 pub(crate) mod line_context;
 
 pub(crate) mod horizontal_columns;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod printed_celsius;

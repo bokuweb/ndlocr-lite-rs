@@ -1,19 +1,13 @@
 use super::*;
-use std::io::Read;
 #[test]
 #[ignore = "requires pinned DEIM/PARSeq models"]
 fn missing_complete_line_context_recovers_default_api_fragments_with_the_supplied_model() {
-    let mut archive = zip::ZipArchive::new(
-        std::fs::File::open("tests/fixtures/repeated_glyph/corpus.zip").unwrap(),
-    )
-    .unwrap();
-    let mut bytes = Vec::new();
-    archive
-        .by_name("images/mixed_a1_n04_mincho_jpeg75.jpg")
-        .unwrap()
-        .read_to_end(&mut bytes)
-        .unwrap();
-    let image = image::load_from_memory(&bytes).unwrap().to_rgb8();
+    // Keep the detector input independent of JPEG decoder rounding (docs/line-context-rgb.md).
+    let image = image::load_from_memory(include_bytes!(
+        "../fixtures/repeated_glyph/mixed_a1_n04_mincho_jpeg75.png"
+    ))
+    .unwrap()
+    .into_rgb8();
     for (model, expected) in [
         (
             "parseq-ndl-24x256-30-tiny-189epoch-tegaki3-r8data-202604.onnx",
