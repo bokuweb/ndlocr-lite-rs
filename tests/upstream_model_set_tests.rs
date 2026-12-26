@@ -261,6 +261,7 @@ fn tcy_recovers_split_truncated_and_low_confidence_groups() {
 fn official_v2_cli_confirms_kana_marks_in_short_and_long_rows() {
     let output = run_v2("tests/fixtures/eval/images/ndl_accessibility_p2.png", None);
     assert!(output.contains("03-3506-5103（直通）"));
+    assert!(output.contains("2025 年"));
     assert!(output.contains("① 対象とする"));
     assert!(output.contains("・アクセシビリティ"));
     assert!(
@@ -312,7 +313,8 @@ fn official_v2_cli_preserves_celsius_after_integer_and_decimal_values() {
         body.lines().filter(|line| line.starts_with("● ")).count(),
         4
     );
-    assert!(body.contains("約 2.8 回"));
+    assert!(body.contains("工業化以前に 100 年"));
+    assert!(body.contains("100 年に約 2.8 回"));
     assert!(body.contains("約 5.3 回"));
     assert_eq!(body.matches("℃").count(), 5);
     assert_eq!(body.matches("2℃上昇").count(), 2);

@@ -1,5 +1,5 @@
 //! Recover internal spaces supported by blank columns in horizontal Japanese print.
-mod decimal;
+mod numbers;
 use crate::pipeline::crop::CroppedImage;
 
 fn japanese(c: char) -> bool {
@@ -11,6 +11,12 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     if h < 16 || w / h < 2 || w.checked_mul(h)?.checked_mul(3)? != crop.data.len() {
         return None;
     }
+    let restored = restore_groups(text, crop);
+    numbers::integers(restored.as_deref().unwrap_or(text), crop).or(restored)
+}
+
+fn restore_groups(text: &str, crop: &CroppedImage) -> Option<String> {
+    let (w, h) = (crop.width, crop.height);
     let first = text.chars().next()?;
     let marker = matches!(first, '●' | '•' | '・' | '①'..='⑳');
     if marker || text.contains('.') {
@@ -20,7 +26,7 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
             None
         };
         if text.contains('.') {
-            return decimal::restore(marked.as_deref().unwrap_or(text), crop).or(marked);
+            return numbers::decimals(marked.as_deref().unwrap_or(text), crop).or(marked);
         }
         return marked;
     }
@@ -245,6 +251,64 @@ mod tests {
             }
         }
         crop
+    }
+
+    fn grouped_number(n: usize, gap: usize) -> CroppedImage {
+        let mut widths = vec![22, gap];
+        for _ in 0..n {
+            widths.extend([10, 3]);
+        }
+        *widths.last_mut().unwrap() = gap;
+        widths.push(22);
+        let mut crop = sample(&widths, 24);
+        let end = crop.width - 22;
+        for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+            if !(3..21).contains(&y) {
+                row[22 * 3..end * 3].fill(255);
+            }
+        }
+        crop
+    }
+
+    #[test]
+    fn standalone_integer_is_not_a_spacing_candidate() {
+        let mut crop = sample(&[10, 3, 10, 3, 10, 3, 10], 24);
+        for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+            if !(3..21).contains(&y) {
+                row.fill(255);
+            }
+        }
+        assert_eq!(restore("1234", &crop), None);
+    }
+
+    #[test]
+    fn integer_spacing_requires_matching_digits_and_clear_boundaries() {
+        let crop = grouped_number(3, 9);
+        assert_eq!(restore("計123件", &crop).as_deref(), Some("計 123 件"));
+        for text in [
+            "計 123 件",
+            "計1234件",
+            "計123件中456件",
+            "番号A123件",
+            "値123.5倍",
+            "計1,123件",
+            "市123-4567",
+            "参照https://例123件",
+        ] {
+            assert_eq!(restore(text, &crop), None);
+        }
+        assert_eq!(restore("計123件", &grouped_number(3, 4)), None);
+        assert_eq!(restore("計123件", &grouped_number(4, 9)), None);
+    }
+
+    proptest! {
+        #[test]
+        fn integer_spacing_preserves_all_digits(n in 100u16..10000, gap in 1usize..30) {
+            let text=format!("全{n}枚");
+            let result=restore(&text,&grouped_number(n.to_string().len(),gap));
+            let expected=(8..=24).contains(&gap).then(||format!("全 {n} 枚"));
+            prop_assert_eq!(result,expected);
+        }
     }
 
     #[test]
