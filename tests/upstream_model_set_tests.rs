@@ -168,6 +168,7 @@ fn official_v2_cli_recovers_a_dense_ascii_line_sent_to_the_medium_model() {
 fn official_v2_cli_preserves_both_link_prefixes_after_numbered_labels() {
     let output = run_v2("tests/fixtures/eval/images/jma_kobe_notice.png", None);
     assert!(output.contains("03-6758-3900"));
+    assert_eq!(output.matches("（予備日：3月24日）").count(), 2);
     let truth = include_str!("fixtures/eval/truth/jma_kobe_notice.txt");
     let paths: Vec<_> = truth.lines().filter(|s| s.ends_with(".pdf")).collect();
     assert_eq!(paths.len(), 2);

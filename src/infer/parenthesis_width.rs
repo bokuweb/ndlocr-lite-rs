@@ -6,10 +6,35 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     let (inside, after) = rest.split_once(')')?;
     let japanese = |c: char| matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | 'ー' | '一'..='鿿' | '々');
     if inside.is_empty()
-        || !inside.chars().all(japanese)
         || crop.height < 16
         || crop.width.checked_mul(crop.height)?.checked_mul(3)? != crop.data.len()
     {
+        return None;
+    }
+    let pitch = crop.width as f64 / text.chars().count() as f64;
+    if let Some((label, value)) = inside.split_once(':') {
+        let n = label.chars().count();
+        let m = value.chars().count();
+        if !(1..=8).contains(&n)
+            || !(1..=10).contains(&m)
+            || !label.chars().all(japanese)
+            || !value.chars().all(|c| japanese(c) || c.is_ascii_digit())
+            || !japanese(before.chars().next_back()?)
+            || after.is_empty()
+            || before.contains([')', '（', '）', ':'])
+            || after.contains(['(', ')', '（', '）', ':'])
+            || !(0.9..=1.1).contains(&(pitch / crop.height as f64))
+        {
+            return None;
+        }
+        let center = colon_center(crop, pitch, before.chars().count() + 1 + n)?;
+        let open = center - (n as f64 + 0.75) * pitch;
+        let close = center + (m as f64 + 0.75) * pitch;
+        return (supported(crop, pitch.round(), open, true)
+            && supported(crop, pitch.round(), close, false))
+        .then(|| format!("{before}（{label}：{value}）{after}"));
+    }
+    if !inside.chars().all(japanese) {
         return None;
     }
     if after.is_empty() {
@@ -27,13 +52,14 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     {
         return None;
     }
-    let pitch = crop.width as f64 / text.chars().count() as f64;
     if !(0.9..=1.1).contains(&(pitch / crop.height as f64)) {
         return None;
     }
     let open = before.chars().count();
     let close = open + 1 + inside.chars().count();
-    if !supported(crop, pitch, open, true) || !supported(crop, pitch, close, false) {
+    if !supported(crop, pitch, (open as f64 + 0.82) * pitch, true)
+        || !supported(crop, pitch, (close as f64 + 0.18) * pitch, false)
+    {
         return None;
     }
     Some(format!("{before}（{inside}）{after}"))
@@ -104,7 +130,45 @@ fn trailing_pair(crop: &CroppedImage, count: usize) -> bool {
     false
 }
 
-fn supported(crop: &CroppedImage, pitch: f64, index: usize, opening: bool) -> bool {
+// Find the two dots in an otherwise blank central strip. Use their measured
+// position as the origin so small pitch errors before the label don't accumulate.
+fn colon_center(crop: &CroppedImage, pitch: f64, index: usize) -> Option<f64> {
+    let expected = (index as f64 + 0.5) * pitch;
+    let start = (expected - 0.42 * pitch) as usize;
+    let end = (expected + 0.42 * pitch) as usize;
+    let mut dots = Vec::new();
+    let mut active = false;
+    let (mut left, mut right) = (end, start);
+    for y in 0..crop.height {
+        let mut marked = false;
+        for x in start..end {
+            let i = (y * crop.width + x) * 3;
+            if crop.data[i..i + 3].iter().all(|&v| v < 160) {
+                left = left.min(x);
+                right = right.max(x + 1);
+                marked = true;
+            }
+        }
+        if marked != active {
+            dots.push(y);
+        }
+        active = marked;
+    }
+    let [a, b, c, d] = dots[..] else { return None };
+    let center = (left + right) as f64 / 2.0;
+    let h = crop.height;
+    (a >= h / 8
+        && a + b <= h
+        && c + d >= h
+        && d <= h - h / 8
+        && c - b >= h / 8
+        && (b - a).max(d - c) <= h / 4
+        && (right - left) as f64 <= pitch * 0.22
+        && (center - expected).abs() <= pitch * 0.12)
+        .then_some(center)
+}
+
+fn supported(crop: &CroppedImage, pitch: f64, expected: f64, opening: bool) -> bool {
     let ink = |x: usize| {
         (0..crop.height).any(|y| {
             let i = (y * crop.width + x) * 3;
@@ -112,8 +176,7 @@ fn supported(crop: &CroppedImage, pitch: f64, index: usize, opening: bool) -> bo
         })
     };
     // The opening mark sits on the right side of its cell and vice versa.
-    let offset = if opening { 0.82 } else { 0.18 };
-    let anchor = ((index as f64 + offset) * pitch) as usize;
+    let anchor = expected as usize;
     if anchor >= crop.width || !ink(anchor) {
         return false;
     }
@@ -125,8 +188,10 @@ fn supported(crop: &CroppedImage, pitch: f64, index: usize, opening: bool) -> bo
     while right < crop.width && ink(right) {
         right += 1;
     }
-    let center = (left + right) as f64 / (2.0 * pitch) - index as f64;
-    if !(0.15..=0.4).contains(&((right - left) as f64 / pitch)) || (center - offset).abs() > 0.12 {
+    let center = (left + right) as f64 / 2.0;
+    if !(0.15..=0.4).contains(&((right - left) as f64 / pitch))
+        || (center - expected).abs() > 0.12 * pitch
+    {
         return false;
     }
     let Some(prev) = (0..left).rev().find(|&x| ink(x)) else {
@@ -162,6 +227,64 @@ mod tests {
             width: row.len() / 3,
             height: pitch,
             data: row.repeat(pitch),
+        }
+    }
+
+    fn label_sample(text: &str, pitch: usize, full: [bool; 2], dots: usize) -> CroppedImage {
+        let mut crop = sample(text, pitch, full);
+        let start = text.split_once(':').unwrap().0.chars().count() * pitch;
+        for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+            let cell = &mut row[start * 3..(start + pitch) * 3];
+            cell.fill(255);
+            if dots == 3 || (0..dots).any(|i| y.abs_diff((i + 1) * pitch / 3) < pitch / 12) {
+                cell[(pitch / 2 - 1) * 3..(pitch / 2 + 1) * 3].fill(0);
+            }
+        }
+        crop
+    }
+
+    #[test]
+    fn a_low_baseline_can_put_the_upper_dot_across_the_midline() {
+        let text = "案内(会場:第2館)参照";
+        let mut crop = label_sample(text, 26, [true, true], 2);
+        crop.data.rotate_right(4 * crop.width * 3);
+        assert_eq!(
+            restore(text, &crop).as_deref(),
+            Some("案内（会場：第2館）参照")
+        );
+    }
+
+    #[test]
+    fn inline_label_requires_both_marks_and_two_isolated_dots() {
+        let text = "開催日(受付:第2部)後半";
+        let full = [true, true];
+        let crop = label_sample(text, 24, full, 2);
+        assert_eq!(
+            restore(text, &crop).as_deref(),
+            Some("開催日（受付：第2部）後半")
+        );
+        for dots in [0, 1, 3] {
+            assert_eq!(restore(text, &label_sample(text, 24, full, dots)), None);
+        }
+        for marks in [[true, false], [false, true]] {
+            assert_eq!(restore(text, &label_sample(text, 24, marks, 2)), None);
+        }
+        for s in [
+            "案内(12:30)時刻",
+            "案内(受付:1:2)時刻",
+            "案内(https://a)参照",
+            "案内(ID:123)時刻",
+        ] {
+            assert_eq!(restore(s, &label_sample(s, 24, full, 2)), None);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn label_width_never_changes_digits(pitch in 24usize..48, number in 10u8..100) {
+            let text = format!("申込日(開始:{number}時)以降");
+            let crop = label_sample(&text,pitch,[true,true],2);
+            prop_assert_eq!(restore(&text,&crop),Some(format!("申込日（開始：{number}時）以降")));
         }
     }
 
