@@ -255,6 +255,7 @@ fn tcy_recovers_split_truncated_and_low_confidence_groups() {
 #[ignore = "requires the official v2 assets in models/"]
 fn official_v2_cli_confirms_kana_marks_in_short_and_long_rows() {
     let output = run_v2("tests/fixtures/eval/images/ndl_accessibility_p2.png", None);
+    assert!(output.contains("03-3506-5103（直通）"));
     assert!(
         output.contains("対象とするアクセシビリティ機能の拡張"),
         "{output}"
@@ -298,6 +299,7 @@ fn official_v2_cli_retains_wrapped_number_and_printed_roman_numerals() {
 #[ignore = "requires the official v2 assets in models/"]
 fn official_v2_cli_preserves_celsius_after_integer_and_decimal_values() {
     let body = run_v2("tests/fixtures/eval/images/jma_climate_2025.png", None);
+    assert_eq!(body.matches("（全国平均）").count(), 2);
     assert_eq!(body.matches("℃").count(), 5);
     assert_eq!(body.matches("2℃上昇").count(), 2);
     assert_eq!(body.matches("4℃上昇").count(), 2);
