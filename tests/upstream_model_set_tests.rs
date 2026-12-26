@@ -168,6 +168,10 @@ fn official_v2_cli_recovers_a_dense_ascii_line_sent_to_the_medium_model() {
 fn official_v2_cli_preserves_both_link_prefixes_after_numbered_labels() {
     let output = run_v2("tests/fixtures/eval/images/jma_kobe_notice.png", None);
     assert!(output.contains("03-6758-3900"));
+    assert_eq!(
+        output.lines().filter(|line| line.starts_with("• ")).count(),
+        2
+    );
     assert_eq!(output.matches("（予備日：3月24日）").count(), 2);
     let truth = include_str!("fixtures/eval/truth/jma_kobe_notice.txt");
     let paths: Vec<_> = truth.lines().filter(|s| s.ends_with(".pdf")).collect();
@@ -257,6 +261,8 @@ fn tcy_recovers_split_truncated_and_low_confidence_groups() {
 fn official_v2_cli_confirms_kana_marks_in_short_and_long_rows() {
     let output = run_v2("tests/fixtures/eval/images/ndl_accessibility_p2.png", None);
     assert!(output.contains("03-3506-5103（直通）"));
+    assert!(output.contains("① 対象とする"));
+    assert!(output.contains("・アクセシビリティ"));
     assert!(
         output.contains("対象とするアクセシビリティ機能の拡張"),
         "{output}"
@@ -301,6 +307,10 @@ fn official_v2_cli_retains_wrapped_number_and_printed_roman_numerals() {
 fn official_v2_cli_preserves_celsius_after_integer_and_decimal_values() {
     let body = run_v2("tests/fixtures/eval/images/jma_climate_2025.png", None);
     assert_eq!(body.matches("（全国平均）").count(), 2);
+    assert_eq!(
+        body.lines().filter(|line| line.starts_with("● ")).count(),
+        4
+    );
     assert_eq!(body.matches("℃").count(), 5);
     assert_eq!(body.matches("2℃上昇").count(), 2);
     assert_eq!(body.matches("4℃上昇").count(), 2);

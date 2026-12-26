@@ -7,12 +7,16 @@ fn japanese(c: char) -> bool {
 
 pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     let (w, h) = (crop.width, crop.height);
-    if h < 16
-        || w / h < 2
-        || w.checked_mul(h)?.checked_mul(3)? != crop.data.len()
-        || !text
-            .chars()
-            .all(|c| japanese(c) || c.is_ascii_digit() || "、。－-（）".contains(c))
+    if h < 16 || w / h < 2 || w.checked_mul(h)?.checked_mul(3)? != crop.data.len() {
+        return None;
+    }
+    let first = text.chars().next()?;
+    if matches!(first, '●' | '•' | '・' | '①'..='⑳') {
+        return list_marker(text, crop, first);
+    }
+    if !text
+        .chars()
+        .all(|c| japanese(c) || c.is_ascii_digit() || "、。－-（）".contains(c))
         || !text.chars().any(japanese)
     {
         return None;
@@ -75,6 +79,59 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     }
     output.push_str(rest);
     Some(output)
+}
+
+// The leading mark must be a single compact group separated from the text.
+// A small Japanese middle dot alone is not evidence of a list.
+fn list_marker(text: &str, crop: &CroppedImage, mut mark: char) -> Option<String> {
+    let body = &text[mark.len_utf8()..];
+    if !body.chars().next()?.is_alphanumeric() || !body.chars().any(japanese) {
+        return None;
+    }
+    let h = crop.height;
+    let ink = |x: usize, y: usize| {
+        let i = (y * crop.width + x) * 3;
+        crop.data[i..i + 3].iter().all(|&v| v < 160)
+    };
+    let occupied = |&x: &usize| (0..h).any(|y| ink(x, y));
+    let mut columns = 0..crop.width.min(4 * h);
+    let left = columns.find(occupied)?;
+    let end = columns.find(|x| !occupied(x))?;
+    let gap = columns.find(occupied)? - end;
+    if gap * 2 < h || gap > h * 2 {
+        return None;
+    }
+    let size = match mark {
+        '①'..='⑳' => 0.7..=1.15,
+        '●' => 0.45..=1.0,
+        '・' if gap < h => return None,
+        _ => 0.27..=0.5,
+    };
+    let width = end - left;
+    if !size.contains(&(width as f64 / h as f64)) {
+        return None;
+    }
+    let (mut top, mut bottom, mut area) = (h, 0, 0);
+    for y in 0..h {
+        for x in left..end {
+            if ink(x, y) {
+                top = top.min(y);
+                bottom = y + 1;
+                area += 1;
+            }
+        }
+    }
+    let height = bottom - top;
+    if !size.contains(&(height as f64 / h as f64)) || (top + bottom).abs_diff(h) > h / 3 {
+        return None;
+    }
+    if mark == '・' {
+        if area * 5 < width * height * 3 || width.abs_diff(height) > h / 8 {
+            return None;
+        }
+        mark = '•';
+    }
+    Some(format!("{mark} {body}"))
 }
 
 // Mixed digit widths make the left group's cell count ambiguous. Use the
@@ -154,6 +211,52 @@ mod tests {
             width: row.len() / 3,
             height: h,
             data: row.repeat(h),
+        }
+    }
+
+    fn marker(h: usize, size: usize, gap: usize) -> CroppedImage {
+        let mut crop = sample(&[size, gap, h, 2, h], h);
+        for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+            if !(h / 2 - size / 2..h / 2 - size / 2 + size).contains(&y) {
+                row[..size * 3].fill(255);
+            }
+        }
+        crop
+    }
+
+    #[test]
+    fn separated_markers_keep_the_original_body() {
+        for (s, size, expected) in [
+            ("●案内", 16, "● 案内"),
+            ("③ABCの説明", 22, "③ ABCの説明"),
+            ("・資料", 9, "• 資料"),
+            ("•資料", 9, "• 資料"),
+        ] {
+            let crop = marker(24, size, 30);
+            assert_eq!(restore(s, &crop).as_deref(), Some(expected));
+            assert_eq!(restore(expected, &crop), None);
+        }
+        for (s, size, gap) in [
+            ("・連絡", 4, 30),
+            ("・連絡", 9, 16),
+            ("●案内", 16, 5),
+            ("①案内", 22, 50),
+            ("案内・資料", 9, 30),
+            ("①", 22, 30),
+            ("●　案内", 16, 30),
+        ] {
+            assert_eq!(restore(s, &marker(24, size, gap)), None);
+        }
+        assert_eq!(restore("・連絡", &sample(&[9, 30, 22], 24)), None);
+    }
+
+    proptest! {
+        #[test]
+        fn circled_number_spacing_scales_with_the_line(h in 18usize..60, gap in 1usize..130, n in 0u32..20) {
+            let mark=char::from_u32(0x2460+n).unwrap();
+            let result=restore(&format!("{mark}項目"),&marker(h,h-2,gap));
+            let expected=(gap*2>=h && gap<=h*2).then(||format!("{mark} 項目"));
+            prop_assert_eq!(result,expected);
         }
     }
 
