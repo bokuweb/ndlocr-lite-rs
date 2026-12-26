@@ -313,6 +313,8 @@ fn official_v2_cli_preserves_celsius_after_integer_and_decimal_values() {
         body.lines().filter(|line| line.starts_with("● ")).count(),
         4
     );
+    assert!(body.contains("変化（図1）"));
+    assert!(body.contains("変化（図2）"));
     assert!(body.contains("工業化以前に 100 年"));
     assert!(body.contains("100 年に約 2.8 回"));
     assert!(body.contains("約 5.3 回"));

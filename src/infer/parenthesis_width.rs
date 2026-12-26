@@ -34,14 +34,18 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
             && supported(crop, pitch.round(), close, false))
         .then(|| format!("{before}（{label}：{value}）{after}"));
     }
+    if after.is_empty() {
+        let label = inside.strip_suffix(|c: char| c.is_ascii_digit());
+        let kana_or_kanji = label.unwrap_or(inside);
+        return (!kana_or_kanji.is_empty()
+            && kana_or_kanji.chars().all(japanese)
+            && before.chars().any(japanese)
+            && !before.contains([')', '（', '）'])
+            && trailing_pair(crop, inside.chars().count(), label.is_some()))
+        .then(|| format!("{before}（{inside}）"));
+    }
     if !inside.chars().all(japanese) {
         return None;
-    }
-    if after.is_empty() {
-        return (before.chars().any(japanese)
-            && !before.contains([')', '（', '）'])
-            && trailing_pair(crop, inside.chars().count()))
-        .then(|| format!("{before}（{inside}）"));
     }
     if !japanese(before.chars().next_back()?)
         || !japanese(after.chars().next()?)
@@ -67,7 +71,7 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
 
 // At a cropped line end there is no outer margin after the closing mark.
 // Locate the two curves locally instead of using the pitch of the entire line.
-fn trailing_pair(crop: &CroppedImage, count: usize) -> bool {
+fn trailing_pair(crop: &CroppedImage, count: usize, numbered: bool) -> bool {
     let (w, h) = (crop.width, crop.height);
     if !(2..=6).contains(&count) || w < h * count {
         return false;
@@ -109,20 +113,43 @@ fn trailing_pair(crop: &CroppedImage, count: usize) -> bool {
                 break;
             }
             let outer = start - right;
+            let inner = || (end..limit).take_while(|&x| !occupied(x)).count();
+            let inner_limit = if numbered {
+                h / 3
+            } else {
+                outer / 2 + usize::from(h <= 24)
+            };
             if span >= 0.9 * count as f64
                 && right > 0
                 && outer > h / 4
                 && outer <= h
                 && curve(start, end, true)
-                && (outer * 10 >= h * 4
-                    || (end..limit).take_while(|&x| !occupied(x)).count()
-                        <= outer / 2 + usize::from(h <= 24))
+                && (outer * 10 >= h * 4 || inner() <= inner_limit)
             {
                 return true;
             }
         } else {
             if w - end > h / 6 || !curve(start, end, false) {
                 return false;
+            }
+            if numbered {
+                // The last run before the closing curve must be a separate digit
+                // near the middle of the final fullwidth cell.
+                let Some(prev) = (0..right).rev().find(|&x| !occupied(x)) else {
+                    return false;
+                };
+                let left = prev + 1;
+                let width = (right - left) as f64 / h as f64;
+                let center = ((start - left) + (start - right)) as f64 / (2.0 * h as f64);
+                let height = (0..h).filter(|&y| (left..right).any(|x| ink(x, y))).count();
+                if !(0.22..=0.68).contains(&width)
+                    || !(0.35..=0.8).contains(&center)
+                    || !(0.6..=0.95).contains(&(height as f64 / h as f64))
+                    || start - right < h / 10
+                    || (0..left).rev().take_while(|&x| !occupied(x)).count() < h / 10
+                {
+                    return false;
+                }
             }
             close = Some(start);
         }
@@ -312,6 +339,46 @@ mod tests {
             width: w,
             height: h,
             data,
+        }
+    }
+
+    fn numbered(h: usize, width: usize) -> CroppedImage {
+        let mut crop = trailing(h, h / 3, true);
+        let center = crop.width - h;
+        for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+            row[(center - h / 2) * 3..(crop.width - h / 2) * 3].fill(255);
+            if (h / 8..h - h / 8).contains(&y) {
+                let left = center - width / 2;
+                row[left * 3..(left + width) * 3].fill(0);
+            }
+        }
+        crop
+    }
+
+    #[test]
+    fn trailing_number_must_occupy_its_own_cell() {
+        let crop = numbered(32, 14);
+        assert_eq!(restore("詳細(表4)", &crop).as_deref(), Some("詳細（表4）"));
+        for text in [
+            "詳細(14)",
+            "詳細(表44)",
+            "詳細(B4)",
+            "詳細(4表)",
+            "詳細(表4)続き",
+        ] {
+            assert_eq!(restore(text, &crop), None);
+        }
+        for width in [2, 28, 32] {
+            assert_eq!(restore("詳細(表4)", &numbered(32, width)), None);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn numbered_endings_keep_the_digit(h in 22usize..60,d in 0u8..10) {
+            let text=format!("参考(例{d})");
+            let crop=numbered(h,h/2);
+            prop_assert_eq!(restore(&text,&crop),Some(format!("参考（例{d}）")));
         }
     }
 
