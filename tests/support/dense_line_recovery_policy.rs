@@ -807,13 +807,13 @@ proptest! {
         let prefix=format!("files/scans/session{number}");
         let original=format!("{prefix}{word}_raw scan.{ext}");
         let corrected=format!("{prefix}_{word}_raw_scan.{ext}");
-        prop_assert!(valid_filename_marks(&original,&corrected));
+        prop_assert!(valid_filename_marks(&original,&corrected,false));
         for changed in [
             corrected.replace(&prefix,&format!("files/scans/session{}",number+1)),
             corrected.replace("_raw_scan","raw_scan"),
             corrected.replace("_raw_scan","_raw__scan"),
         ] {
-            prop_assert!(!valid_filename_marks(&original,&changed));
+            prop_assert!(!valid_filename_marks(&original,&changed,false));
         }
     }
 }
@@ -858,5 +858,48 @@ fn clipped_reference_requires_two_independent_reads_and_a_matching_second_item()
         recover_clipped_reference(&mut lines, &rgb, 240, 100, |_, _, _| {
             panic!("unrelated or occupied")
         });
+    }
+}
+
+#[test]
+fn padded_filename_reads_require_stronger_agreement_for_clipped_descenders() {
+    let raw = "archive/2026/scans/series0123north proiect final draft.png";
+    let good = "archive/2026/scans/series0123_north_project_final_draft.png";
+    let crop = crate::pipeline::crop::CroppedImage {
+        width: 400,
+        height: 17,
+        data: vec![42; 400 * 17 * 3],
+    };
+    let run = |a: &str, b: &str, confidence| {
+        recover_filename_marks(&rec(raw, 0.991), &crop, |rgb, w, h| {
+            if h != 20 {
+                return Ok(rec(raw, 0.998));
+            }
+            assert_eq!(rgb.len(), w * h * 3);
+            assert!(
+                rgb[..w * 6]
+                    .iter()
+                    .chain(&rgb[w * 19 * 3..])
+                    .all(|&c| c == 255)
+            );
+            assert_eq!(rgb[6 * w], 42);
+            Ok(if w == 400 {
+                rec(a, confidence)
+            } else {
+                rec(b, 0.993)
+            })
+        })
+    };
+    assert_eq!(run(good, good, 0.998).unwrap().text, good);
+    assert!(run(good, raw, 0.998).is_none());
+    assert!(run(good, good, 0.993).is_none());
+    assert!(run(good, good, 0.990).is_none());
+    for bad in [
+        good.replace("final", "fjnal"),
+        good.replace("0123", "0124"),
+        good.replace("project", "protect"),
+        good.replace("png", "jpg"),
+    ] {
+        assert!(run(&bad, &bad, 0.998).is_none());
     }
 }

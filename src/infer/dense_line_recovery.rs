@@ -282,7 +282,7 @@ pub(crate) fn recover_path_spaces(
 
 // A faint baseline can lose an underscore entirely at a digit/letter
 // transition, or leave a space. Keep directory names and extensions exact.
-fn valid_filename_marks(base: &str, candidate: &str) -> bool {
+fn valid_filename_marks(base: &str, candidate: &str, mut allow_descender: bool) -> bool {
     let Some((dir, file)) = base.rsplit_once('/') else {
         return false;
     };
@@ -322,8 +322,10 @@ fn valid_filename_marks(base: &str, candidate: &str) -> bool {
             chars.next();
             added = true;
         }
-        if chars.next() != Some(c) {
-            return false;
+        match chars.next() {
+            Some(next) if next == c => {}
+            Some(b'j') if c == b'i' && allow_descender => allow_descender = false,
+            _ => return false,
         }
     }
     chars.next().is_none()
@@ -359,10 +361,10 @@ pub(crate) fn recover_filename_marks(
     {
         return None;
     }
-    for right in [0, 2] {
+    let padded = |right: usize, bottom: usize| {
         let width = w + right;
         let stride = 3 * width;
-        let mut image = vec![255; stride.checked_mul(h + 2)?];
+        let mut image = vec![255; stride.checked_mul(h + 2 + bottom)?];
         for (src, dst) in crop
             .data
             .chunks_exact(w * 3)
@@ -370,8 +372,13 @@ pub(crate) fn recover_filename_marks(
         {
             dst[..src.len()].copy_from_slice(src);
         }
+        Some((image, width, stride))
+    };
+    for right in [0, 2] {
+        let (image, width, stride) = padded(right, 0)?;
         let first = read(&image[stride..], width, h + 1).ok()?;
-        if !(0.99..=1.).contains(&first.mean_confidence) || !valid_filename_marks(text, &first.text)
+        if !(0.99..=1.).contains(&first.mean_confidence)
+            || !valid_filename_marks(text, &first.text, false)
         {
             continue;
         }
@@ -383,7 +390,27 @@ pub(crate) fn recover_filename_marks(
             });
         }
     }
-    None
+    if stem.matches(' ').count() < 3 {
+        return None;
+    }
+    let mut retry = |right| {
+        let (image, width, _) = padded(right, 1)?;
+        let result = read(&image, width, h + 3).ok()?;
+        ((0.99..=1.0).contains(&result.mean_confidence)
+            && result.mean_confidence > base.mean_confidence)
+            .then_some(result)
+    };
+    let first = retry(0)?;
+    let second = retry(2)?;
+    if first.text != second.text
+        || first.mean_confidence.max(second.mean_confidence) - base.mean_confidence < 0.003
+    {
+        return None;
+    }
+    valid_filename_marks(text, &first.text, true).then_some(RecognizeResult {
+        text: first.text,
+        mean_confidence: first.mean_confidence.min(second.mean_confidence),
+    })
 }
 
 /// Accept only corroborated underscores in a path, optionally with one
