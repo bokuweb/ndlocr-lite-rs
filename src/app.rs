@@ -1604,6 +1604,7 @@ pub fn recognize_page_rgb_u8(
     #[cfg(feature = "inference")]
     if options.enable_cascade && options.post_dict.is_none() {
         crate::infer::parenthesis_width::restore_wrapped(&mut recognized_lines, &prepared);
+        crate::infer::quoted_dash::restore(&mut recognized_lines, &prepared);
     }
     trace.lines("reading_order", &recognized_lines);
     let mut lines = if options.structure_rules {

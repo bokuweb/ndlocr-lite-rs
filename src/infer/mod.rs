@@ -89,7 +89,11 @@ pub(crate) mod parenthesis_width;
 pub(crate) mod printed_separator;
 
 #[cfg(any(feature = "inference", test))]
+mod ink_runs;
+#[cfg(any(feature = "inference", test))]
 pub(crate) mod printed_spaces;
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod quoted_dash;
 
 #[cfg(any(feature = "inference", test))]
 pub(crate) mod printed_minus;

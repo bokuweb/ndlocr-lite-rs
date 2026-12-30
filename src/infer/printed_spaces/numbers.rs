@@ -1,42 +1,7 @@
 //! Match numeric tokens to groups of ink columns in reading order.
 use super::{CroppedImage, japanese};
 
-#[derive(Clone, Copy)]
-struct Run {
-    left: usize,
-    right: usize,
-    top: usize,
-    bottom: usize,
-}
-
-fn runs(crop: &CroppedImage) -> Vec<Run> {
-    let mut groups = Vec::new();
-    let mut current: Option<Run> = None;
-    for x in 0..crop.width {
-        for y in 0..crop.height {
-            let i = (y * crop.width + x) * 3;
-            if crop.data[i..i + 3].iter().all(|&v| v < 160) {
-                let run = current.get_or_insert(Run {
-                    left: x,
-                    right: x + 1,
-                    top: y,
-                    bottom: y + 1,
-                });
-                run.right = x + 1;
-                run.top = run.top.min(y);
-                run.bottom = run.bottom.max(y + 1);
-            }
-        }
-        if let Some(run) = current
-            && run.right == x
-        {
-            groups.push(run);
-            current = None;
-        }
-    }
-    groups.extend(current);
-    groups
-}
+use crate::infer::ink_runs::{Run, runs};
 
 fn gaps(window: &[Run], h: usize) -> Option<(bool, bool)> {
     let &[prev, a, dot, b, next] = window else {

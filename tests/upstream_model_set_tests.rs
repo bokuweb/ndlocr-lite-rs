@@ -161,6 +161,13 @@ fn official_v2_cli_recovers_a_dense_ascii_line_sent_to_the_medium_model() {
     let output = run_v2("tests/fixtures/eval/images/jma_climate_2025.png", None);
     assert!(output.contains("大気と陸・海洋に関する観\n"));
     let truth = include_str!("fixtures/eval/truth/jma_climate_2025.txt");
+    let dash_lines = |s: &str| {
+        s.lines()
+            .filter(|line| line.contains('—'))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(dash_lines(&output), dash_lines(truth), "{output}");
     let url = truth.lines().find(|s| s.starts_with("https://")).unwrap();
     assert!(output.lines().any(|line| line == url), "{output}");
 }
