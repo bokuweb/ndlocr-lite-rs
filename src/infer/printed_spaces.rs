@@ -1,4 +1,5 @@
 //! Recover internal spaces supported by blank columns in horizontal Japanese print.
+mod fields;
 mod numbers;
 use crate::pipeline::crop::CroppedImage;
 
@@ -10,6 +11,9 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     let (w, h) = (crop.width, crop.height);
     if h < 12 || w / h < 2 || w.checked_mul(h)?.checked_mul(3)? != crop.data.len() {
         return None;
+    }
+    if let Some(spaced) = fields::restore(text, crop) {
+        return Some(spaced);
     }
     let restored = restore_groups(text, crop);
     numbers::integers(restored.as_deref().unwrap_or(text), crop).or(restored)
@@ -563,6 +567,103 @@ mod tests {
         assert_eq!(run("値ABC1.2倍", 9, 9, false), "値ABC 1.2 倍");
         assert_eq!(run("値AbC1.2倍", 9, 9, true), "値AbC 1.2 倍");
         assert_eq!(run("値ABCDEF1.2倍", 9, 9, true), "値ABCDEF 1.2 倍");
+    }
+
+    fn field_image(gap: usize, before: usize, mark_height: usize) -> CroppedImage {
+        let mut crop = sample(
+            &[
+                60, gap, 40, before, 10, 2, 10, 2, 8, 2, 10, 2, 10, 2, 10, 12, 40,
+            ],
+            20,
+        );
+        let start = 100 + gap + before;
+        for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+            if !(2..18).contains(&y) {
+                row[start * 3..(start + 68) * 3].fill(255);
+            }
+            if !(9..9 + mark_height).contains(&y) {
+                row[(start + 24) * 3..(start + 32) * 3].fill(255);
+            }
+        }
+        crop
+    }
+
+    #[test]
+    fn japanese_fields_and_grouped_number_need_matching_ink() {
+        let raw = "資料室別館12-345（東）";
+        let good = field_image(12, 8, 2);
+        assert_eq!(
+            restore(raw, &good).as_deref(),
+            Some("資料室 別館 12-345（東）")
+        );
+        for bad in [
+            field_image(6, 8, 2),
+            field_image(12, 3, 2),
+            field_image(12, 8, 7),
+        ] {
+            assert_eq!(restore(raw, &bad), None);
+        }
+        for other in [
+            "資料室別館1-2345（東）",
+            "資料室別館123-45（東）",
+            "資料室別館12-34（東）",
+            "資料室 別館 12-345（東）",
+            "資料室ABC12-345（東）",
+            "資料室別館12-345/abc",
+            "資料室棟12-345（東）",
+        ] {
+            assert_eq!(restore(other, &good), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_parenthesized_number_needs_its_own_gap_and_matching_digit_count() {
+        let image = |gap| {
+            let base = field_image(12, 8, 2);
+            let mut tail = sample(&[20, gap, 10, 2, 10, 2, 10, 3, 5], 20);
+            for (y, row) in tail.data.chunks_exact_mut(tail.width * 3).enumerate() {
+                if !(2..18).contains(&y) {
+                    row[(20 + gap) * 3..(54 + gap) * 3].fill(255);
+                }
+            }
+            let data = base
+                .data
+                .chunks_exact(base.width * 3)
+                .zip(tail.data.chunks_exact(tail.width * 3))
+                .flat_map(|(a, b)| a.iter().chain(b).copied())
+                .collect();
+            CroppedImage {
+                data,
+                width: base.width + tail.width,
+                height: 20,
+            }
+        };
+        for (gap, raw, expected) in [
+            (8, "（別表321）", "（別表 321）"),
+            (8, "(別表321)", "(別表 321)"),
+            (3, "（別表321）", "（別表321）"),
+            (8, "（別表4321）", "（別表4321）"),
+            (8, "（別表321号）", "（別表321号）"),
+        ] {
+            assert_eq!(
+                restore(&format!("資料室別館12-345{raw}"), &image(gap)),
+                Some(format!("資料室 別館 12-345{expected}"))
+            );
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn printed_field_spacing_only_inserts_spaces(
+            a in 10u16..100, b in 100u16..1000, gap in 10usize..26, before in 6usize..21
+        ) {
+            let image = field_image(gap, before, 2);
+            let raw = format!("資料室別館{a}-{b}（東）");
+            let actual = restore(&raw, &image).unwrap();
+            prop_assert_eq!(actual.replace(' ', ""), raw);
+            prop_assert_eq!(actual.matches(' ').count(), 2);
+            prop_assert_eq!(restore(&actual, &image), None);
+        }
     }
 
     fn digit_then_decimal(gap: usize, top: usize) -> CroppedImage {
