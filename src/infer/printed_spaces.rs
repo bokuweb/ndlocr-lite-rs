@@ -8,7 +8,7 @@ fn japanese(c: char) -> bool {
 
 pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     let (w, h) = (crop.width, crop.height);
-    if h < 16 || w / h < 2 || w.checked_mul(h)?.checked_mul(3)? != crop.data.len() {
+    if h < 12 || w / h < 2 || w.checked_mul(h)?.checked_mul(3)? != crop.data.len() {
         return None;
     }
     let restored = restore_groups(text, crop);
@@ -64,9 +64,10 @@ fn restore_groups(text: &str, crop: &CroppedImage) -> Option<String> {
         }
         return marked;
     }
-    if !text
-        .chars()
-        .all(|c| japanese(c) || c.is_ascii_digit() || "、。－-（）".contains(c))
+    if h < 16
+        || !text
+            .chars()
+            .all(|c| japanese(c) || c.is_ascii_digit() || "、。－-（）".contains(c))
         || !text.chars().any(japanese)
     {
         return None;
@@ -346,6 +347,41 @@ mod tests {
             }
         }
         crop
+    }
+
+    #[test]
+    fn small_print_keeps_only_well_separated_markers_and_numbers() {
+        for h in 12..16 {
+            assert_eq!(
+                restore("●項目", &marker(h, 8, 9)).as_deref(),
+                Some("● 項目")
+            );
+            assert_eq!(restore("●項目", &marker(h, 8, 4)), None);
+            assert_eq!(restore("一二三", &sample(&[h, h, h, 2, h], h)), None);
+        }
+        assert_eq!(restore("●項目", &marker(11, 8, 9)), None);
+        let half = |large: CroppedImage| {
+            let mut data = vec![];
+            for row in large.data.chunks_exact(large.width * 3).step_by(2) {
+                for px in row.chunks_exact(3).step_by(2) {
+                    data.extend_from_slice(px);
+                }
+            }
+            CroppedImage {
+                width: large.width.div_ceil(2),
+                height: 12,
+                data,
+            }
+        };
+        assert_eq!(
+            restore("値2.5倍", &half(decimal(10, 10, 18))).as_deref(),
+            Some("値 2.5 倍")
+        );
+        assert_eq!(restore("値2.5倍", &half(decimal(10, 10, 10))), None);
+        assert_eq!(
+            restore("計123件", &half(grouped_number(3, 10))).as_deref(),
+            Some("計 123 件")
+        );
     }
 
     #[test]

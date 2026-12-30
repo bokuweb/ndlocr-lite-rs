@@ -68,7 +68,7 @@ fn wrapped_curve(crop: &CroppedImage, before: &str, after: &str, opening: bool) 
     let (w, h) = (crop.width, crop.height);
     let index = before.chars().count();
     let pitch = w as f64 / (index + 1 + after.chars().count()) as f64;
-    if h < 16
+    if h < 12
         || !(0.75..=1.2).contains(&(pitch / h as f64))
         || w.checked_mul(h).and_then(|n| n.checked_mul(3)) != Some(crop.data.len())
     {
@@ -136,14 +136,15 @@ fn curve(crop: &CroppedImage, start: usize, end: usize, opening: bool) -> bool {
     let middle = (h * 2 / 5..h * 3 / 5).filter_map(edge).min();
     let upper = (0..h / 4).filter_map(edge).max();
     let lower = (h * 3 / 4..h).filter_map(edge).max();
-    matches!((middle, upper, lower), (Some(m),Some(a),Some(b)) if m + width/3 <= a.min(b))
+    matches!((middle, upper, lower), (Some(m),Some(a),Some(b)) if m + (width/3).max(1) <= a.min(b))
 }
 
 pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     let (before, rest) = text.split_once('(')?;
     let (inside, after) = rest.split_once(')')?;
     if inside.is_empty()
-        || crop.height < 16
+        || crop.height < 12
+        || (crop.height < 16 && !after.is_empty())
         || crop.width.checked_mul(crop.height)?.checked_mul(3)? != crop.data.len()
     {
         return None;
@@ -398,12 +399,35 @@ mod tests {
 
     proptest! {
         #[test]
-        fn wrapped_pair_preserves_rows(h in 22usize..56) {
+        fn wrapped_pair_preserves_rows(h in 12usize..56) {
             let (mut rows,crops)=wrapped_rows(h,&["案内(受付","時刻)変更"]);
             restore_wrapped(&mut rows,&crops);
             prop_assert_eq!(&rows[0].text,"案内（受付");
             prop_assert_eq!(&rows[1].text,"時刻）変更");
         }
+    }
+
+    #[test]
+    fn compact_curves_still_require_a_bend_and_a_minimum_height() {
+        let mut img = CroppedImage {
+            width: 4,
+            height: 12,
+            data: vec![255; 4 * 12 * 3],
+        };
+        for row in img.data.chunks_exact_mut(12) {
+            row[3..9].fill(0);
+        }
+        assert!(!curve(&img, 1, 3, true));
+        for row in img.data.chunks_exact_mut(12).take(3) {
+            row[3..6].fill(255);
+        }
+        for row in img.data.chunks_exact_mut(12).skip(9) {
+            row[3..6].fill(255);
+        }
+        assert!(curve(&img, 1, 3, true));
+        let (mut rows, crops) = wrapped_rows(11, &["案内(受付", "時刻)変更"]);
+        restore_wrapped(&mut rows, &crops);
+        assert_eq!(rows[0].text, "案内(受付");
     }
 
     #[test]
@@ -531,7 +555,7 @@ mod tests {
                     w - h / 4 - 2 + offset
                 },
             ] {
-                row[x * 3..(x + 2) * 3].fill(0);
+                row[x * 3..(x + if h < 16 { 1 } else { 2 }) * 3].fill(0);
             }
         }
         CroppedImage {
@@ -644,7 +668,7 @@ mod tests {
 
     proptest! {
         #[test]
-        fn trailing_curves_scale_with_the_line(h in 20usize..64) {
+        fn trailing_curves_scale_with_the_line(h in 12usize..64) {
             let crop = trailing(h, h / 2, true);
             prop_assert_eq!(restore("概要(別紙)", &crop), Some("概要（別紙）".into()));
             prop_assert_eq!(restore("概要(別紙)", &trailing(h, h / 4, true)), None);

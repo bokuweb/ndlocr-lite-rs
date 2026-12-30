@@ -422,6 +422,53 @@ pub(crate) fn confirm_kana_marks(
     Some(candidate)
 }
 
+// A one-pixel shift in the vertical sampling grid can merge two small
+// dakuten strokes. Confirm the alternate mark at both margins and sizes.
+pub(crate) fn confirm_compact_marks(
+    base: &RecognizeResult,
+    rgb: &[u8],
+    w: usize,
+    h: usize,
+    mut read: impl FnMut(&[u8], usize, bool) -> anyhow::Result<RecognizeResult>,
+) -> Option<RecognizeResult> {
+    let marked = |c: char| "バビブベボパピプペポ".contains(c);
+    if !(12..16).contains(&h)
+        || w / h < 12
+        || !(0.98..=1.0).contains(&base.mean_confidence)
+        || !(16..=50).contains(&base.text.chars().count())
+        || !base.text.contains(marked)
+        || w.checked_mul(h)?.checked_mul(3)? != rgb.len()
+    {
+        return None;
+    }
+    let row = w * 3;
+    let mut image = vec![255; w.checked_mul(h + 4)?.checked_mul(3)?];
+    image[2 * row..2 * row + rgb.len()].copy_from_slice(rgb);
+    let mut candidate = read(&image[row..image.len() - row], h + 2, false).ok()?;
+    let strong = |v| (0.99..=1.0).contains(&v);
+    if !strong(candidate.mean_confidence) || candidate.text == base.text {
+        return None;
+    }
+    let original: Vec<_> = base.text.chars().collect();
+    let alternate: Vec<_> = candidate.text.chars().collect();
+    if !same_kana_with_corrected_marks(&original, &alternate)
+        || original
+            .iter()
+            .zip(&alternate)
+            .any(|(&a, &b)| a != b && !marked(a))
+    {
+        return None;
+    }
+    for medium in [false, true] {
+        let check = read(&image, h + 4, medium).ok()?;
+        if check.text != candidate.text || !strong(check.mean_confidence) {
+            return None;
+        }
+        candidate.mean_confidence = candidate.mean_confidence.min(check.mean_confidence);
+    }
+    Some(candidate)
+}
+
 // Permit one dakuten/handakuten change, optionally alongside repair of
 // a mismatched closing quote in a single quoted passage.
 fn same_kana_with_corrected_marks(original: &[char], alternative: &[char]) -> bool {

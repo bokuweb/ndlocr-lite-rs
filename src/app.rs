@@ -681,6 +681,21 @@ impl CachedPageRecognizer {
             }
             if options.enable_cascade && isolated && !line.is_vertical {
                 let crop = &line.crop;
+                if let Some(pool50) = &self.pool50
+                    && let Some(confirmed) =
+                        crate::infer::dense_line_recovery::confirm_compact_marks(
+                            result,
+                            &crop.data,
+                            crop.width,
+                            crop.height,
+                            |data, height, medium| {
+                                let pool = if medium { pool50 } else { &self.pool100 };
+                                pool.recognize_horizontal_rgb_u8(data, crop.width, height)
+                            },
+                        )
+                {
+                    *result = confirmed;
+                }
                 let bucket = normalize_pred_char_bucket(line.pred_char_count);
                 if (bucket == 3.0 || bucket == 2.0)
                     && crop.height >= 12

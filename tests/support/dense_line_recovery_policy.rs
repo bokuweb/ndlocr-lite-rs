@@ -669,3 +669,49 @@ fn clipped_katakana_needs_continuous_ink_and_two_matching_reads() {
     recover_clipped_katakana(&mut lines, &rgb, 120, 24, |_, _, _| panic!());
     assert_eq!(lines, [line]);
 }
+
+#[test]
+fn compact_marks_require_consensus_after_padding() {
+    let base = rec("前回の発表では新しいグラプを使いました。", 0.997);
+    let good = "前回の発表では新しいグラブを使いました。";
+    let input = vec![63; 240 * 12 * 3];
+    let mut calls = vec![];
+    let result = confirm_compact_marks(&base, &input, 240, 12, |data, h, medium| {
+        let pad = (h - 12) / 2 * 240 * 3;
+        assert!(
+            data[..pad]
+                .iter()
+                .chain(&data[pad + input.len()..])
+                .all(|&v| v == 255)
+        );
+        assert_eq!(&data[pad..pad + input.len()], input);
+        calls.push((h, medium));
+        Ok(rec(good, 0.998))
+    })
+    .unwrap();
+    assert_eq!(result.text, good);
+    assert_eq!(calls, [(14, false), (16, false), (16, true)]);
+    for other in [
+        "前回の発表では新しいグラムを使いました。",
+        "前回の発表では新しいグラブを使いました！",
+        "前回の発表では新しいグラブを使いました",
+    ] {
+        assert!(
+            confirm_compact_marks(&base, &input, 240, 12, |_, _, _| Ok(rec(other, 0.999)))
+                .is_none()
+        );
+    }
+    assert!(
+        confirm_compact_marks(&base, &input, 240, 12, |_, _, m| Ok(if m {
+            base.clone()
+        } else {
+            rec(good, 0.999)
+        }))
+        .is_none()
+    );
+    assert!(confirm_compact_marks(&base, &input, 240, 12, |_, _, _| Ok(rec(good, 0.98))).is_none());
+    assert!(
+        confirm_compact_marks(&base, &input, 240, 12, |_, _, _| anyhow::bail!("failed")).is_none()
+    );
+    assert!(confirm_compact_marks(&base, &input, 240, 16, |_, _, _| panic!()).is_none());
+}
