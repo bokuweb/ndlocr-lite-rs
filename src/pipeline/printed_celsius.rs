@@ -11,7 +11,7 @@ pub(crate) fn recover(
     mut read: impl FnMut(&CroppedImage) -> anyhow::Result<RecognizeResult>,
 ) -> Option<RecognizeResult> {
     let (w, h) = (crop.width, crop.height);
-    if h < 16
+    if h < 11
         || w.checked_mul(h)?.checked_mul(3)? != crop.data.len()
         || !(0.98..=1.0).contains(&base.mean_confidence)
         || base.text.contains(['℃', '°'])
@@ -44,6 +44,56 @@ pub(crate) fn recover(
     })
 }
 
+// At small sizes the degree sign can join the C diagonally. Look for a
+// light center enclosed on all four sides, allowing a faint antialiased rim.
+fn compact_symbol(crop: &CroppedImage, start: usize, end: usize) -> bool {
+    let h = crop.height;
+    let w = end - start;
+    let gray = |x: usize, y: usize| {
+        let i = (y * crop.width + start + x) * 3;
+        crop.data[i..i + 3]
+            .iter()
+            .map(|&v| u16::from(v))
+            .sum::<u16>()
+            / 3
+    };
+    let ink = |x, y| gray(x, y) < u16::from(INK);
+    let split = w / 3;
+    let tip = w * 3 / 4;
+    let middle = h.div_ceil(2);
+    let arm = |y| (tip..w).any(|x| ink(x, y));
+    if !(1..middle - 1).any(arm)
+        || !(middle + 1..h).any(arm)
+        || !(middle..h).all(|y| (0..split).all(|x| !ink(x, y)))
+        || !(middle - 1..=middle)
+            .all(|y| (split..w / 2 + 1).any(|x| ink(x, y)) && (w / 2 + 1..w).all(|x| !ink(x, y)))
+    {
+        return false;
+    }
+    // Both arms must belong to the same component as the spine.
+    let Some(parts) = components_in_region(&crop.data, crop.width, [start + split, 0, end, h], INK)
+    else {
+        return false;
+    };
+    if !parts.iter().any(|part| {
+        let [l, t, r, b] = part.bounds;
+        l <= start + split + 1 && r == end && b - t >= h * 2 / 3
+    }) {
+        return false;
+    }
+    (1..=h / 3).any(|y| {
+        (1..split).any(|x| {
+            let center = gray(x, y);
+            let rim = |a, b| gray(a, b).saturating_add(35) <= center && gray(a, b) < 200;
+            center >= 210
+                && (0..x).any(|a| rim(a, y))
+                && (x + 1..=split).any(|a| rim(a, y))
+                && (0..y).any(|b| rim(x, b))
+                && (y + 1..middle).any(|b| rim(x, b))
+        })
+    })
+}
+
 fn locate(crop: &CroppedImage) -> Option<(usize, usize)> {
     let (w, h) = (crop.width, crop.height);
     let ink = |x: usize, y: usize| {
@@ -67,6 +117,12 @@ fn locate(crop: &CroppedImage) -> Option<(usize, usize)> {
             x += 1;
         }
         if start == 0 || x == w || x - start < h * 3 / 4 || x - start > h * 5 / 4 {
+            continue;
+        }
+        if h < 16 {
+            if compact_symbol(crop, start, x) && candidate.replace((start, x)).is_some() {
+                return None;
+            }
             continue;
         }
         let parts = components_in_region(&crop.data, w, [start, 0, x, h], INK)?;
@@ -147,6 +203,85 @@ mod tests {
         RecognizeResult {
             text: text.into(),
             mean_confidence: 0.999,
+        }
+    }
+
+    #[test]
+    fn compact_ring_can_touch_the_letter_but_must_have_a_white_center() {
+        let mut image = CroppedImage {
+            width: 60,
+            height: 12,
+            data: vec![255; 60 * 12 * 3],
+        };
+        let set = |img: &mut CroppedImage, x: usize, y: usize, v: u8| {
+            let i = (y * 60 + x + 20) * 3;
+            img.data[i..i + 3].fill(v);
+        };
+        for (y, row) in [
+            "...........",
+            ".##........",
+            "#..~..###..",
+            ".###.##.###",
+            "....##....#",
+            "....#......",
+            "....#......",
+            "....##....#",
+            "....##...##",
+            ".....#####.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            for (x, c) in row.bytes().enumerate() {
+                if c != b'.' {
+                    set(&mut image, x, y, if c == b'~' { 185 } else { 120 });
+                }
+            }
+        }
+        let mut parts = ["外気は7", "まで"].into_iter();
+        let out = recover(&rec("外気は7Cまで"), &image, |_| {
+            Ok(rec(parts.next().unwrap()))
+        })
+        .unwrap();
+        assert_eq!(out.text, "外気は7℃まで");
+        let mut odd = image.clone();
+        odd.height = 11;
+        odd.data.truncate(60 * 11 * 3);
+        set(&mut odd, 10, 4, 90);
+        assert_eq!(locate(&odd), Some((20, 31)));
+        for mode in 0..6 {
+            let mut bad = image.clone();
+            match mode {
+                0 => {
+                    for x in 0..4 {
+                        set(&mut bad, x, 2, 90);
+                    }
+                }
+                1 => {
+                    for x in 0..4 {
+                        for y in 0..4 {
+                            set(&mut bad, x, y, 255);
+                        }
+                    }
+                }
+                2 => {
+                    for y in 4..9 {
+                        set(&mut bad, 10, y, 90);
+                    }
+                }
+                3 => set(&mut bad, 3, 2, 255),
+                4 => {
+                    for x in 4..11 {
+                        set(&mut bad, x, 7, 255);
+                    }
+                }
+                _ => {
+                    for row in bad.data.chunks_exact_mut(60 * 3) {
+                        row.copy_within(60..93, 120);
+                    }
+                }
+            }
+            assert!(recover(&rec("外気は7Cまで"), &bad, |_| panic!("mode {mode}")).is_none());
         }
     }
 
