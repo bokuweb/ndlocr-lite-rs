@@ -769,6 +769,17 @@ impl CachedPageRecognizer {
             if options.enable_cascade
                 && isolated
                 && !line.is_vertical
+                && let Some(pool) = &self.pool30
+                && let Some(recovered) =
+                    crate::infer::printed_separator::recover(result, &line.crop, |crop| {
+                        pool.recognize_horizontal_rgb_u8(&crop.data, crop.width, crop.height)
+                    })
+            {
+                *result = recovered;
+            }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
                 && let Some(text) =
                     crate::infer::parenthesis_width::restore(&result.text, &line.crop)
             {
