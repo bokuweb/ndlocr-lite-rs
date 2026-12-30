@@ -12,7 +12,7 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     if h < 12 || w / h < 2 || w.checked_mul(h)?.checked_mul(3)? != crop.data.len() {
         return None;
     }
-    if let Some(spaced) = fields::restore(text, crop) {
+    if let Some(spaced) = fields::restore(text, crop).or_else(|| labeled_link(text, crop)) {
         return Some(spaced);
     }
     let restored = restore_groups(text, crop);
@@ -252,6 +252,49 @@ fn cell_count(ink: &[bool], height: usize) -> Option<usize> {
     Some(n)
 }
 
+fn labeled_link(text: &str, crop: &CroppedImage) -> Option<String> {
+    let (label, link) = text.split_once(':')?;
+    let address = link
+        .strip_prefix("https://")
+        .or_else(|| link.strip_prefix("http://"))?;
+    if !(2..=8).contains(&label.len())
+        || !label.bytes().all(|b| b.is_ascii_uppercase())
+        || address.is_empty()
+        || address.contains(char::is_whitespace)
+    {
+        return None;
+    }
+    // A blue hyperlink can have a saturated channel even on solid strokes.
+    let ink = |p: &[u8]| u16::from(p[0]) + u16::from(p[1]) + u16::from(p[2]) < 3 * 160;
+    let runs = crate::infer::ink_runs::runs_with(crop, ink);
+    let n = label.len();
+    let first = runs.get(n + 1)?;
+    let colon = runs[n];
+    let h = crop.height;
+    let gap = first.left - colon.right;
+    if gap * 5 < h * 2
+        || gap * 4 > h * 3
+        || first.bottom - first.top < h * 3 / 5
+        || (colon.right - colon.left) * 5 > h
+        || (colon.bottom - colon.top) * 3 < h
+        || runs[..n].iter().any(|r| (r.bottom - r.top) * 5 < h * 3)
+        || runs[..=n]
+            .windows(2)
+            .any(|p| (p[1].left - p[0].right) * 2 > gap)
+    {
+        return None;
+    }
+    let middle = (colon.top + colon.bottom) / 2;
+    let row = middle * crop.width;
+    if crop.data[(row + colon.left) * 3..(row + colon.right) * 3]
+        .chunks_exact(3)
+        .any(ink)
+    {
+        return None;
+    }
+    Some(format!("{label}: {link}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +354,47 @@ mod tests {
             height: h,
             data: row.repeat(h),
         }
+    }
+
+    #[test]
+    fn link_space_requires_a_colon_and_a_visible_gap_before_the_first_letter() {
+        let line = |gap, dots, color: [u8; 3]| {
+            let mut crop = sample(&[12, 3, 11, 3, 10, 3, 2, gap, 9, 2, 120], 20);
+            for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+                if dots && !matches!(y, 5..=7 | 14..=16) {
+                    row[42 * 3..44 * 3].fill(255);
+                }
+                for px in row[(44 + gap) * 3..].chunks_exact_mut(3) {
+                    if px[0] == 0 {
+                        px.copy_from_slice(&color);
+                    }
+                }
+            }
+            crop
+        };
+        let text = "DOC:https://a.jp/x:y";
+        for color in [[0; 3], [0, 90, 255]] {
+            let crop = line(9, true, color);
+            assert_eq!(
+                restore(text, &crop).as_deref(),
+                Some("DOC: https://a.jp/x:y")
+            );
+            assert_eq!(
+                restore("REF:http://a.jp", &crop).as_deref(),
+                Some("REF: http://a.jp")
+            );
+            for other in [
+                "DOC: https://a.jp",
+                "https://a.jp",
+                "DOC:x",
+                "AB:https://a.jp",
+            ] {
+                assert_eq!(restore(other, &crop), None);
+            }
+            assert_eq!(restore(text, &line(4, true, color)), None);
+            assert_eq!(restore(text, &line(9, false, color)), None);
+        }
+        assert_eq!(restore(text, &line(9, true, [255; 3])), None);
     }
 
     fn marker(h: usize, size: usize, gap: usize) -> CroppedImage {

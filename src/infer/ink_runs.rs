@@ -14,12 +14,16 @@ pub(super) fn runs(crop: &CroppedImage) -> Vec<Run> {
 }
 
 pub(super) fn runs_at(crop: &CroppedImage, threshold: u8) -> Vec<Run> {
+    runs_with(crop, |pixel| pixel.iter().all(|&v| v < threshold))
+}
+
+pub(super) fn runs_with(crop: &CroppedImage, ink: impl Fn(&[u8]) -> bool) -> Vec<Run> {
     let mut groups = Vec::new();
     let mut current: Option<Run> = None;
     for x in 0..crop.width {
         for y in 0..crop.height {
             let i = (y * crop.width + x) * 3;
-            if crop.data[i..i + 3].iter().all(|&v| v < threshold) {
+            if ink(&crop.data[i..i + 3]) {
                 let run = current.get_or_insert(Run {
                     left: x,
                     right: x + 1,
