@@ -1,10 +1,147 @@
 //! Distinguish fullwidth parentheses by the asymmetric blank space in each cell.
 use crate::pipeline::crop::CroppedImage;
+use crate::{app::PreparedLineCrop, pipeline::connect::RecognizedLine};
+
+fn japanese(c: char) -> bool {
+    matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | 'ー' | '一'..='鿿' | '々')
+}
+
+// Only consider a single pair spanning two or three consecutive rows in reading order.
+pub(crate) fn restore_wrapped(lines: &mut [RecognizedLine], crops: &[PreparedLineCrop]) {
+    let image = |line: &RecognizedLine| {
+        crops
+            .iter()
+            .find(|p| !p.is_vertical && p.bbox_xyxy == line.bbox_xyxy)
+            .map(|p| &p.crop)
+    };
+    for i in 0..lines.len() {
+        let Some((before, inside)) = lines[i].text.split_once('(') else {
+            continue;
+        };
+        let brackets = ['(', ')', '（', '）'];
+        if before.contains(brackets)
+            || inside.contains(brackets)
+            || !before.chars().any(japanese)
+            || !inside.chars().next().is_some_and(japanese)
+        {
+            continue;
+        }
+        let Some(j) = (i + 1..lines.len().min(i + 3)).find(|&j| lines[j].text.contains(brackets))
+        else {
+            continue;
+        };
+        let Some((end, after)) = lines[j].text.split_once(')') else {
+            continue;
+        };
+        if end.contains(brackets)
+            || after.contains(brackets)
+            || !end.chars().next_back().is_some_and(japanese)
+            || lines[i..=j].iter().any(|l| {
+                l.is_vertical
+                    || l.confidence < 0.97
+                    || !l.text.chars().any(japanese)
+                    || l.text.contains("://")
+            })
+            || !lines[i..=j].windows(2).all(|pair| {
+                let [x, y, _, bottom] = pair[0].bbox_xyxy.map(i64::from);
+                let [left, top, _, b] = pair[1].bbox_xyxy.map(i64::from);
+                let h = bottom - y;
+                h > 0
+                    && (left - x).abs() <= h
+                    && (0..=2 * h).contains(&(top - bottom))
+                    && (b - top - h).abs() <= h / 4
+            })
+        {
+            continue;
+        }
+        if let (Some(a), Some(b)) = (image(&lines[i]), image(&lines[j]))
+            && wrapped_curve(a, before, inside, true)
+            && wrapped_curve(b, end, after, false)
+        {
+            lines[i].text = lines[i].text.replace('(', "（");
+            lines[j].text = lines[j].text.replace(')', "）");
+        }
+    }
+}
+
+fn wrapped_curve(crop: &CroppedImage, before: &str, after: &str, opening: bool) -> bool {
+    let (w, h) = (crop.width, crop.height);
+    let index = before.chars().count();
+    let pitch = w as f64 / (index + 1 + after.chars().count()) as f64;
+    if h < 16
+        || !(0.75..=1.2).contains(&(pitch / h as f64))
+        || w.checked_mul(h).and_then(|n| n.checked_mul(3)) != Some(crop.data.len())
+    {
+        return false;
+    }
+    let occupied = |x| (0..h).any(|y| ink(crop, x, y));
+    let mut x = ((index as f64 - 0.5) * pitch) as usize;
+    let mut found = false;
+    while x < w && (x as f64) < (index as f64 + 1.4) * pitch {
+        if !occupied(x) {
+            x += 1;
+            continue;
+        }
+        let start = x;
+        while x < w && occupied(x) {
+            x += 1;
+        }
+        let center = (start + x) as f64 / (2.0 * pitch) - index as f64;
+        let position = if opening {
+            0.45..=1.25
+        } else if after.is_empty() {
+            0.5..=1.0
+        } else {
+            -0.2..=0.6
+        };
+        if !position.contains(&center) || !curve(crop, start, x, opening) {
+            continue;
+        }
+        let left = (0..start).rev().take_while(|&a| !occupied(a)).count();
+        let right = (x..w).take_while(|&a| !occupied(a)).count();
+        let (outer, inner) = if opening {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        let margin = if after.is_empty() {
+            w - x <= h / 6
+        } else {
+            (h / 2..=h).contains(&outer) && x + right < w
+        };
+        if margin && left < start && (1..=h / 4).contains(&inner) {
+            if found {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
+}
+
+fn ink(crop: &CroppedImage, x: usize, y: usize) -> bool {
+    let w = crop.width;
+    let i = (y * w + x) * 3;
+    crop.data[i..i + 3].iter().all(|&c| c < 160)
+}
+
+fn curve(crop: &CroppedImage, start: usize, end: usize, opening: bool) -> bool {
+    let h = crop.height;
+    let width = end - start;
+    if !(0.16..=0.38).contains(&(width as f64 / h as f64)) {
+        return false;
+    }
+    let edge =
+        |y| (0..width).find(|&d| ink(crop, if opening { start + d } else { end - 1 - d }, y));
+    let middle = (h * 2 / 5..h * 3 / 5).filter_map(edge).min();
+    let upper = (0..h / 4).filter_map(edge).max();
+    let lower = (h * 3 / 4..h).filter_map(edge).max();
+    matches!((middle, upper, lower), (Some(m),Some(a),Some(b)) if m + width/3 <= a.min(b))
+}
 
 pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     let (before, rest) = text.split_once('(')?;
     let (inside, after) = rest.split_once(')')?;
-    let japanese = |c: char| matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ' | 'ー' | '一'..='鿿' | '々');
     if inside.is_empty()
         || crop.height < 16
         || crop.width.checked_mul(crop.height)?.checked_mul(3)? != crop.data.len()
@@ -76,22 +213,8 @@ fn trailing_pair(crop: &CroppedImage, count: usize, numbered: bool) -> bool {
     if !(2..=6).contains(&count) || w < h * count {
         return false;
     }
-    let ink = |x: usize, y: usize| {
-        let i = (y * w + x) * 3;
-        crop.data[i..i + 3].iter().all(|&c| c < 160)
-    };
+    let ink = |x, y| ink(crop, x, y);
     let occupied = |x| (0..h).any(|y| ink(x, y));
-    let curve = |start: usize, end: usize, opening: bool| {
-        let width = end - start;
-        if !(0.16..=0.38).contains(&(width as f64 / h as f64)) {
-            return false;
-        }
-        let edge = |y| (0..width).find(|&d| ink(if opening { start + d } else { end - 1 - d }, y));
-        let middle = (h * 2 / 5..h * 3 / 5).filter_map(edge).min();
-        let upper = (0..h / 4).filter_map(edge).max();
-        let lower = (h * 3 / 4..h).filter_map(edge).max();
-        matches!((middle, upper, lower), (Some(m),Some(a),Some(b)) if m + width/3 <= a.min(b))
-    };
     let mut right = w;
     let mut close = None;
     while right > w.saturating_sub(h * (count + 3)) {
@@ -123,13 +246,13 @@ fn trailing_pair(crop: &CroppedImage, count: usize, numbered: bool) -> bool {
                 && right > 0
                 && outer > h / 4
                 && outer <= h
-                && curve(start, end, true)
+                && curve(crop, start, end, true)
                 && (outer * 10 >= h * 4 || inner() <= inner_limit)
             {
                 return true;
             }
         } else {
-            if w - end > h / 6 || !curve(start, end, false) {
+            if w - end > h / 6 || !curve(crop, start, end, false) {
                 return false;
             }
             if numbered {
@@ -236,6 +359,82 @@ fn supported(crop: &CroppedImage, pitch: f64, expected: f64, opening: bool) -> b
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    fn wrapped_rows(h: usize, texts: &[&str]) -> (Vec<RecognizedLine>, Vec<PreparedLineCrop>) {
+        let mut rows = vec![];
+        let mut crops = vec![];
+        for (i, text) in texts.iter().enumerate() {
+            let mut crop = sample(text, h, [true; 2]);
+            for (j, c) in text
+                .chars()
+                .enumerate()
+                .filter(|(_, c)| matches!(c, '(' | ')'))
+            {
+                for (y, row) in crop.data.chunks_exact_mut(3 * crop.width).enumerate() {
+                    let cell = &mut row[3 * j * h..3 * (j + 1) * h];
+                    cell.fill(255);
+                    let offset = h * 2 / 3 + y.abs_diff(h / 2) / 2;
+                    let x = if c == '(' { offset } else { h - offset - 1 };
+                    cell[3 * x..3 * x + 3].fill(0);
+                }
+            }
+            let top = i * 2 * h;
+            let bbox_xyxy = [0, top as i32, crop.width as i32, (top + h) as i32];
+            rows.push(RecognizedLine {
+                text: text.to_string(),
+                bbox_xyxy,
+                confidence: 1.,
+                is_vertical: false,
+            });
+            crops.push(PreparedLineCrop {
+                crop,
+                bbox_xyxy,
+                confidence: 1.,
+                pred_char_count: 0.,
+                is_vertical: false,
+            });
+        }
+        (rows, crops)
+    }
+
+    proptest! {
+        #[test]
+        fn wrapped_pair_preserves_rows(h in 22usize..56) {
+            let (mut rows,crops)=wrapped_rows(h,&["案内(受付","時刻)変更"]);
+            restore_wrapped(&mut rows,&crops);
+            prop_assert_eq!(&rows[0].text,"案内（受付");
+            prop_assert_eq!(&rows[1].text,"時刻）変更");
+        }
+    }
+
+    #[test]
+    fn wrapped_pair_requires_continuity_and_both_curves() {
+        let (rows, crops) = wrapped_rows(32, &["案内(受付", "開始予定", "時刻)変更"]);
+        let mut good = rows.clone();
+        restore_wrapped(&mut good, &crops);
+        assert_eq!(good[0].text, "案内（受付");
+        assert_eq!(good[1], rows[1]);
+        assert_eq!(good[2].text, "時刻）変更");
+        for case in 0..9 {
+            let mut input = rows.clone();
+            let mut images = crops.clone();
+            match case {
+                0 => input[1].bbox_xyxy[0] += 100,
+                1 => input[1].is_vertical = true,
+                2 => input[1].text = "別（件）".into(),
+                3 => images[2].crop = sample("時刻)変更", 32, [true; 2]),
+                4 => images[0].crop.data.clear(),
+                5 => input[0].text = "http(AB".into(),
+                6 => input[2].confidence = 0.7,
+                7 => input[0].text = "案内(受付(".into(),
+                _ => {
+                    images.pop();
+                }
+            }
+            let before = input.clone();
+            restore_wrapped(&mut input, &images);
+            assert_eq!(before, input);
+        }
+    }
 
     fn sample(text: &str, pitch: usize, full: [bool; 2]) -> CroppedImage {
         let mut row = Vec::new();

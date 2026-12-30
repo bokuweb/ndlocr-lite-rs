@@ -260,6 +260,9 @@ fn tcy_recovers_split_truncated_and_low_confidence_groups() {
 #[ignore = "requires the official v2 assets in models/"]
 fn official_v2_cli_confirms_kana_marks_in_short_and_long_rows() {
     let output = run_v2("tests/fixtures/eval/images/ndl_accessibility_p2.png", None);
+    assert!(output.contains("検討会」（事務局"));
+    assert!(output.contains("国立国会図書館）が"));
+    assert!(output.contains("発達障害等（発達性ディスレクシアを含\nむ）による"));
     assert!(output.contains("03-3506-5103（直通）"));
     assert!(output.contains("2025 年"));
     assert!(output.contains("① 対象とする"));
@@ -285,6 +288,10 @@ fn official_v2_cli_recovers_clipped_katakana_and_preserves_final_digits() {
         "tests/fixtures/kanpo_layout/confirmation-two-columns.png",
         None,
     );
+    assert!(first.contains("13号（営業所\nの住所"));
+    assert!(first.contains("304号（申\n立時の住所"));
+    assert!(first.contains("家ビル1階）"));
+    assert!(first.contains("2－705号）"));
     assert!(first.lines().any(|s| s.ends_with("8マーレ")));
     assert!(first.lines().any(|s| s.ends_with("66番地1")));
     let second = run_v2("tests/fixtures/kanpo_layout/heldout-page.png", None);
