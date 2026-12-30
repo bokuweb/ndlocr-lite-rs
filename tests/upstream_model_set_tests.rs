@@ -363,3 +363,21 @@ fn official_v2_cli_restores_two_printed_fullwidth_minuses() {
     );
     assert!(body.contains("3－5－23 梅の"));
 }
+
+#[cfg(feature = "onnx")]
+#[test]
+#[ignore = "requires the official v2 assets in models/"]
+fn official_v2_cli_reads_clipped_long_row_once_in_full() {
+    let root = "tests/fixtures/long_line_split";
+    for name in [
+        "observations_gothic24",
+        "observations_gothic36",
+        "library_gothic36",
+        "uri_mincho24",
+        "control_en_gothic36",
+    ] {
+        let output = run_v2(&format!("{root}/images/{name}.png"), None);
+        let truth = std::fs::read_to_string(format!("{root}/truth/{name}.txt")).unwrap();
+        assert_eq!(output.trim_end_matches(['\r', '\n']), truth, "{name}");
+    }
+}

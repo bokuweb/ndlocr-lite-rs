@@ -35,11 +35,22 @@ pub(super) fn restore_trailing_punctuation(
         let mut bounds = band;
         for component in components {
             let [x0, y0, x1, y1] = component.bounds;
+            // Dense printed stops may sit just beyond a very long isolated row.
+            // Keep the pixels, leaving punctuation classification to the recognizer.
+            let dot = bands.len() == 1
+                && band[2] - band[0] >= scale * 32
+                && x0 >= band[2]
+                && x0 - band[2] <= scale / 6
+                && y0 + y1 >= 2 * band[1] + scale * 4 / 3
+                && y1 <= band[3]
+                && (3..=scale / 6).contains(&(x1 - x0))
+                && (3..=scale / 6).contains(&(y1 - y0))
+                && (x1 - x0).abs_diff(y1 - y0) <= 1;
             if y0 <= top
                 || y1 >= bottom
                 || (left > 0 && x0 <= left)
                 || (right < width && x1 >= right)
-                || !is_sparse_mark(component, scale)
+                || (!dot && !is_sparse_mark(component, scale))
             {
                 continue;
             }

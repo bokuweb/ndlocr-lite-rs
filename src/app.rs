@@ -326,6 +326,17 @@ pub fn prepare_page_line_detections(
         "empty_deim"
     } else if columns.len() >= 2 {
         "horizontal_columns"
+    } else if let [band] = bands.as_slice()
+        && crate::pipeline::horizontal_columns::clipped_long_row(
+            rgb,
+            width,
+            height,
+            threshold,
+            *band,
+            &detections,
+        )
+    {
+        "clipped_long_row"
     } else if uniform_rows
         && bands
             .iter()
