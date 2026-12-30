@@ -390,6 +390,39 @@ mod tests {
     }
 
     #[test]
+    fn capital_run_before_decimal_needs_its_own_gap_and_matching_height() {
+        let image = |gap: usize, digit_gap: usize, aligned: bool| {
+            let mut crop = sample(
+                &[23, gap, 17, 2, 15, 2, 16, digit_gap, 11, 3, 3, 3, 11, 9, 22],
+                24,
+            );
+            let start = 23 + gap;
+            let number = start + 52 + digit_gap;
+            for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+                if !(3..21).contains(&y) {
+                    row[number * 3..(number + 31) * 3].fill(255);
+                    if aligned {
+                        row[start * 3..number * 3].fill(255);
+                    }
+                }
+                if !(18..21).contains(&y) {
+                    row[(number + 14) * 3..(number + 17) * 3].fill(255);
+                }
+            }
+            crop
+        };
+        let run = |s, g, d, a| restore(s, &image(g, d, a)).unwrap_or_else(|| s.to_string());
+        assert_eq!(run("値ABC1.2倍", 9, 9, true), "値 ABC 1.2 倍");
+        assert_eq!(run("値ABC1.2倍", 9, 2, true), "値 ABC1.2 倍");
+        assert_eq!(run("値ABC 1.2 倍", 9, 9, true), "値 ABC 1.2 倍");
+        assert_eq!(run("値 ABC 1.2 倍", 9, 9, true), "値 ABC 1.2 倍");
+        assert_eq!(run("値ABC1.2倍", 2, 9, true), "値ABC 1.2 倍");
+        assert_eq!(run("値ABC1.2倍", 9, 9, false), "値ABC 1.2 倍");
+        assert_eq!(run("値AbC1.2倍", 9, 9, true), "値AbC 1.2 倍");
+        assert_eq!(run("値ABCDEF1.2倍", 9, 9, true), "値ABCDEF 1.2 倍");
+    }
+
+    #[test]
     fn decimal_spaces_require_matching_image_evidence() {
         let crop = decimal(9, 9, 18);
         assert_eq!(restore("値2.5倍", &crop).as_deref(), Some("値 2.5 倍"));

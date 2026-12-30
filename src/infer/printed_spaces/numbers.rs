@@ -64,6 +64,32 @@ fn gaps(window: &[Run], h: usize) -> Option<(bool, bool)> {
     Some((spaced(a.left - prev.right), spaced(next.left - b.right)))
 }
 
+// A decimal anchors the right edge of a possible uppercase abbreviation.
+// Adjacent letters can touch, so compare the full span, not just the run count.
+fn capital_boundary(prefix: &str, before: &[Run], digit: Run, h: usize) -> Option<usize> {
+    let word = prefix.strip_suffix(' ').unwrap_or(prefix);
+    let left = word.trim_end_matches(|c: char| c.is_ascii_uppercase());
+    let n = word.len() - left.len();
+    if !(3..=6).contains(&n) || !japanese(left.chars().next_back()?) {
+        return None;
+    }
+    let last = before.last()?;
+    let mut start = before.len() - 1;
+    loop {
+        let r = before[start];
+        if r.top.abs_diff(digit.top) > h / 12 || r.bottom.abs_diff(digit.bottom) > h / 12 {
+            return None;
+        }
+        let prev = before.get(start.checked_sub(1)?)?;
+        let gap = r.left - prev.right;
+        if gap * 4 >= h {
+            let width = last.right - r.left;
+            return (gap <= h && width * 5 >= n * h * 3 && width <= n * h).then_some(left.len());
+        }
+        start -= 1;
+    }
+}
+
 pub(super) fn decimals(text: &str, crop: &CroppedImage) -> Option<String> {
     if text.contains(['/', '@']) || !text.chars().any(japanese) {
         return None;
@@ -85,12 +111,22 @@ pub(super) fn decimals(text: &str, crop: &CroppedImage) -> Option<String> {
     }
     // A missing or extra dot makes the left-to-right correspondence ambiguous.
     let groups = runs(crop);
-    let mut matches = groups.windows(5).filter_map(|w| gaps(w, crop.height));
+    let mut matches = groups
+        .windows(5)
+        .enumerate()
+        .filter_map(|(j, w)| gaps(w, crop.height).map(|g| (j, g)));
     let mut result = String::new();
     let mut offset = 0;
     for (i, left, right) in tokens {
-        let (before, after) = matches.next()?;
-        result.push_str(&text[offset..i - 1]);
+        let (j, (before, after)) = matches.next()?;
+        let prefix = &text[offset..i - 1];
+        if let Some(at) = capital_boundary(prefix, &groups[..=j], groups[j + 1], crop.height) {
+            result.push_str(&prefix[..at]);
+            result.push(' ');
+            result.push_str(&prefix[at..]);
+        } else {
+            result.push_str(prefix);
+        }
         if before && (japanese(left) || left.is_ascii_uppercase()) {
             result.push(' ');
         }
