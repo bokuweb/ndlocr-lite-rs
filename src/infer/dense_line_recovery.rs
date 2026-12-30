@@ -280,9 +280,15 @@ pub(crate) fn recover_path_spaces(
     })
 }
 
+enum FilenameChange {
+    Marks,
+    Descender,
+    Adjacent,
+}
+
 // A faint baseline can lose an underscore entirely at a digit/letter
 // transition, or leave a space. Keep directory names and extensions exact.
-fn valid_filename_marks(base: &str, candidate: &str, mut allow_descender: bool) -> bool {
+fn valid_filename_marks(base: &str, candidate: &str, change: FilenameChange) -> bool {
     let Some((dir, file)) = base.rsplit_once('/') else {
         return false;
     };
@@ -300,6 +306,7 @@ fn valid_filename_marks(base: &str, candidate: &str, mut allow_descender: bool) 
     }
     let mut chars = name.bytes().peekable();
     let mut added = false;
+    let mut first_change = None;
     for (i, c) in stem.bytes().enumerate() {
         let prev = i.checked_sub(1).and_then(|j| stem.as_bytes().get(j));
         if c == b' ' {
@@ -324,11 +331,99 @@ fn valid_filename_marks(base: &str, candidate: &str, mut allow_descender: bool) 
         }
         match chars.next() {
             Some(next) if next == c => {}
-            Some(b'j') if c == b'i' && allow_descender => allow_descender = false,
+            Some(b'j')
+                if c == b'i'
+                    && matches!(change, FilenameChange::Descender)
+                    && first_change.is_none() =>
+            {
+                first_change = Some(i)
+            }
+            Some(next)
+                if matches!(change, FilenameChange::Adjacent)
+                    && c.is_ascii_lowercase()
+                    && next.is_ascii_lowercase() =>
+            {
+                let start = *first_change.get_or_insert(i);
+                if i > start + 1 {
+                    return false;
+                }
+            }
             _ => return false,
         }
     }
     chars.next().is_none()
+}
+
+// A continuous link underline can obscure the short strokes of underscores.
+fn underlined_filename(
+    base: &RecognizeResult,
+    crop: &crate::pipeline::crop::CroppedImage,
+    mut read: impl FnMut(&[u8], usize, usize) -> anyhow::Result<RecognizeResult>,
+) -> Option<RecognizeResult> {
+    let (w, h) = (crop.width, crop.height);
+    let row = &crop.data[(h - 1) * w * 3..];
+    let mut samples = row.to_vec();
+    let level = *samples.select_nth_unstable(row.len() / 2).1;
+    if !(100..=210).contains(&level)
+        || row
+            .chunks_exact(3)
+            .filter(|p| p.iter().all(|&v| v > 225))
+            .count()
+            > w / 10
+    {
+        return None;
+    }
+    let mut runs = 0;
+    let mut length = 0;
+    for pixel in row.chunks_exact(3) {
+        if pixel.iter().any(|&v| v < level - 55) {
+            length += 1;
+            if length == h / 3 {
+                runs += 1;
+            }
+        } else {
+            length = 0;
+        }
+    }
+    if runs < 3 {
+        return None;
+    }
+    let mut agreed: Option<RecognizeResult> = None;
+    for right in [0, 2] {
+        let width = w + right;
+        let stride = width * 3;
+        let mut rgb = vec![255; stride.checked_mul(h + 1)?];
+        for (src, dst) in crop
+            .data
+            .chunks_exact(w * 3)
+            .zip(rgb.chunks_exact_mut(stride))
+        {
+            dst[..src.len()].copy_from_slice(src);
+        }
+        for gain in [2, 3] {
+            for (dst, &src) in rgb[(h - 1) * stride..].iter_mut().zip(row) {
+                *dst = 255 - level.saturating_sub(src).saturating_mul(gain);
+            }
+            let result = read(&rgb, width, h + 1).ok()?;
+            if !(0.99..=1.).contains(&result.mean_confidence) {
+                return None;
+            }
+            match &mut agreed {
+                None => agreed = Some(result),
+                Some(a) if a.text == result.text => {
+                    a.mean_confidence = a.mean_confidence.min(result.mean_confidence)
+                }
+                _ => return None,
+            }
+        }
+    }
+    let result = agreed?;
+    let mode = if result.mean_confidence - base.mean_confidence >= 0.005 {
+        FilenameChange::Adjacent
+    } else {
+        FilenameChange::Marks
+    };
+    valid_filename_marks(&base.text, &result.text, mode).then_some(result)
 }
 
 pub(crate) fn recover_filename_marks(
@@ -378,7 +473,7 @@ pub(crate) fn recover_filename_marks(
         let (image, width, stride) = padded(right, 0)?;
         let first = read(&image[stride..], width, h + 1).ok()?;
         if !(0.99..=1.).contains(&first.mean_confidence)
-            || !valid_filename_marks(text, &first.text, false)
+            || !valid_filename_marks(text, &first.text, FilenameChange::Marks)
         {
             continue;
         }
@@ -392,6 +487,9 @@ pub(crate) fn recover_filename_marks(
     }
     if stem.matches(' ').count() < 3 {
         return None;
+    }
+    if let Some(result) = underlined_filename(base, crop, &mut read) {
+        return Some(result);
     }
     let mut retry = |right| {
         let (image, width, _) = padded(right, 1)?;
@@ -407,7 +505,7 @@ pub(crate) fn recover_filename_marks(
     {
         return None;
     }
-    valid_filename_marks(text, &first.text, true).then_some(RecognizeResult {
+    valid_filename_marks(text, &first.text, FilenameChange::Descender).then_some(RecognizeResult {
         text: first.text,
         mean_confidence: first.mean_confidence.min(second.mean_confidence),
     })

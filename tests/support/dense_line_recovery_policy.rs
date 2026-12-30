@@ -807,13 +807,13 @@ proptest! {
         let prefix=format!("files/scans/session{number}");
         let original=format!("{prefix}{word}_raw scan.{ext}");
         let corrected=format!("{prefix}_{word}_raw_scan.{ext}");
-        prop_assert!(valid_filename_marks(&original,&corrected,false));
+        prop_assert!(valid_filename_marks(&original,&corrected,FilenameChange::Marks));
         for changed in [
             corrected.replace(&prefix,&format!("files/scans/session{}",number+1)),
             corrected.replace("_raw_scan","raw_scan"),
             corrected.replace("_raw_scan","_raw__scan"),
         ] {
-            prop_assert!(!valid_filename_marks(&original,&changed,false));
+            prop_assert!(!valid_filename_marks(&original,&changed,FilenameChange::Marks));
         }
     }
 }
@@ -901,5 +901,63 @@ fn padded_filename_reads_require_stronger_agreement_for_clipped_descenders() {
         good.replace("png", "jpg"),
     ] {
         assert!(run(&bad, &bad, 0.998).is_none());
+    }
+}
+
+#[test]
+fn padded_filename_reads_require_a_shaded_edge_and_four_matching_reads() {
+    let raw = "archive/2026/scans/series0123north proxict final draft.png";
+    let good = "archive/2026/scans/series0123_north_project_final_draft.png";
+    let marks = good.replace("project", "proxict");
+    let run = |answer: &str, original: f32, disagree: usize, shade: bool, strokes: usize| {
+        let mut crop = crate::pipeline::crop::CroppedImage {
+            width: 350,
+            height: 10,
+            data: vec![255; 350 * 10 * 3],
+        };
+        let row = &mut crop.data[350 * 9 * 3..];
+        if shade {
+            row.fill(160)
+        }
+        for x in (40..320).step_by(60).take(strokes) {
+            row[x * 3..(x + 6) * 3].fill(80);
+        }
+        let mut count = 0;
+        let result = recover_filename_marks(&rec(raw, original), &crop, |rgb, w, h| {
+            if h != 11 || rgb[w * 10 * 3..].iter().any(|&c| c != 255) {
+                return Ok(rec(raw, 0.99));
+            }
+            assert!(shade && strokes >= 3);
+            assert!(rgb[..9 * w * 3].iter().all(|&c| c == 255));
+            assert_eq!(rgb[w * 9 * 3], 255);
+            assert!([95, 15].contains(&rgb[(9 * w + 40) * 3]));
+            count += 1;
+            Ok(rec(if count == disagree { raw } else { answer }, 0.997))
+        });
+        if result.is_some() {
+            assert_eq!(count, 4);
+        }
+        result.map(|r| r.text)
+    };
+    assert_eq!(run(good, 0.98, 0, true, 4).as_deref(), Some(good));
+    assert_eq!(
+        run(&marks, 0.998, 0, true, 4).as_deref(),
+        Some(marks.as_str())
+    );
+    assert!(run(good, 0.994, 0, true, 4).is_none());
+    assert!(run(good, 0.98, 0, false, 4).is_none());
+    assert!(run(good, 0.98, 0, true, 2).is_none());
+    for n in 1..=4 {
+        assert!(run(good, 0.98, n, true, 4).is_none());
+    }
+    for bad in [
+        good.replace("0123", "0124"),
+        good.replace("project", "protonx"),
+        marks.replace("north", "North"),
+        marks.replace("north", "norty").replace("final", "finel"),
+        marks.replace("scans", "scanx"),
+        marks.replace("png", "jpg"),
+    ] {
+        assert!(run(&bad, 0.98, 0, true, 4).is_none());
     }
 }
