@@ -68,13 +68,34 @@ fn restore_groups(text: &str, crop: &CroppedImage) -> Option<String> {
         }
         return marked;
     }
+    let mixed = text
+        .chars()
+        .any(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '('));
     if h < 16
-        || !text
-            .chars()
-            .all(|c| japanese(c) || c.is_ascii_digit() || "、。－-（）".contains(c))
         || !text.chars().any(japanese)
+        || (!mixed
+            && !text
+                .chars()
+                .all(|c| japanese(c) || c.is_ascii_digit() || "、。－-（）".contains(c)))
     {
         return None;
+    }
+    if mixed {
+        let body = if let Some((before, tail)) = text.split_once('(') {
+            let note = tail.strip_suffix(')')?;
+            if note.is_empty() || !note.chars().all(japanese) {
+                return None;
+            }
+            before
+        } else {
+            text
+        };
+        if !body
+            .chars()
+            .all(|c| japanese(c) || c.is_ascii_alphabetic() || c == ' ')
+        {
+            return None;
+        }
     }
     let ink: Vec<bool> = (0..w)
         .map(|x| {
@@ -84,6 +105,9 @@ fn restore_groups(text: &str, crop: &CroppedImage) -> Option<String> {
             })
         })
         .collect();
+    if mixed {
+        return mixed_columns(text, &ink, h);
+    }
     let mut start = ink.iter().position(|&v| v)?;
     let mut x = start;
     let mut rest = text;
@@ -228,11 +252,62 @@ fn suffix_boundary(text: &str, left: usize, tail: &[bool], h: usize) -> Option<u
     Some(wide + digits)
 }
 
+// For mixed scripts, require every gap to agree with the character grid,
+// including boundaries whose spaces were already recognized.
+fn mixed_columns(text: &str, ink: &[bool], h: usize) -> Option<String> {
+    let mut chars = text.chars().peekable();
+    let mut start = ink.iter().position(|&v| v)?;
+    let mut out = String::new();
+    let mut pitch = None;
+    loop {
+        let mut end = start;
+        let mut next = start;
+        while next < ink.len() {
+            if ink[next] {
+                if next - end >= h {
+                    break;
+                }
+                end = next + 1;
+            }
+            next += 1;
+        }
+        if next < ink.len() && next - end > h * 5 / 2 {
+            return None;
+        }
+        let span = &ink[start..end];
+        let count = grid_cells(span, pitch.unwrap_or(h), 16)?;
+        let advance = (span.len() + count / 2) / count;
+        if advance.abs_diff(*pitch.get_or_insert(advance)) > h / 8 {
+            return None;
+        }
+        let first = out.is_empty();
+        if !first {
+            chars.next_if_eq(&' ');
+            out.push(' ');
+        }
+        for _ in 0..count {
+            let c = chars.next()?;
+            if c == ' ' || (first && !japanese(c)) {
+                return None;
+            }
+            out.push(c);
+        }
+        if next == ink.len() {
+            return (chars.next().is_none() && out != text).then_some(out);
+        }
+        start = next;
+    }
+}
+
 // Check pitch only over short spans to limit accumulated alignment error.
 fn cell_count(ink: &[bool], height: usize) -> Option<usize> {
+    grid_cells(ink, height, 10)
+}
+
+fn grid_cells(ink: &[bool], height: usize, limit: usize) -> Option<usize> {
     let n = (ink.len() + height / 2) / height;
     // A single isolated glyph can be part of a widely tracked heading.
-    if !(2..=10).contains(&n) {
+    if !(2..=limit).contains(&n) {
         return None;
     }
     let pitch = ink.len() as f64 / n as f64;
@@ -395,6 +470,44 @@ mod tests {
             assert_eq!(restore(text, &line(9, false, color)), None);
         }
         assert_eq!(restore(text, &line(9, true, [255; 3])), None);
+    }
+
+    #[test]
+    fn mixed_columns_require_consistent_cells_and_preserve_existing_spaces() {
+        let crop = sample(&[30, 2, 30, 38, 30, 2, 30, 38, 30, 2, 30, 2, 30, 2, 30], 32);
+        for (text, expected) in [
+            ("会場ABWest", "会場 AB West"),
+            ("会場北口(東館)", "会場 北口 (東館)"),
+            ("会場北口 東棟入口", "会場 北口 東棟入口"),
+        ] {
+            assert_eq!(restore(text, &crop).as_deref(), Some(expected));
+            assert_eq!(restore(expected, &crop), None);
+        }
+        for text in [
+            "会場AB東館",
+            "会場AB東棟入口前",
+            "AB会場東棟入口",
+            "会場北口(東館前",
+            "会場北口東 棟入口",
+            "会場北口  東棟入口",
+            "会場12AB入口",
+        ] {
+            assert_eq!(restore(text, &crop), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn padded_rows_use_the_leading_grid_for_long_latin_groups() {
+        let crop = sample(
+            &[
+                30, 2, 30, 2, 30, 38, 28, 4, 28, 4, 28, 4, 28, 4, 28, 4, 28, 4, 28, 40, 30, 2, 30,
+            ],
+            34,
+        );
+        assert_eq!(
+            restore("案内所Central本館", &crop).as_deref(),
+            Some("案内所 Central 本館")
+        );
     }
 
     fn marker(h: usize, size: usize, gap: usize) -> CroppedImage {
