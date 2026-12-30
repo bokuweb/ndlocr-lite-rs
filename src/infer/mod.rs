@@ -82,6 +82,8 @@ pub(crate) mod digit_width;
 pub(crate) mod roman_numeral;
 
 #[cfg(any(feature = "inference", test))]
+pub(crate) mod mixed_script_gap;
+#[cfg(any(feature = "inference", test))]
 pub(crate) mod parenthesis_width;
 #[cfg(any(feature = "inference", test))]
 pub(crate) mod printed_separator;

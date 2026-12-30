@@ -262,6 +262,7 @@ fn tcy_recovers_split_truncated_and_low_confidence_groups() {
 #[ignore = "requires the official v2 assets in models/"]
 fn official_v2_cli_confirms_kana_marks_in_short_and_long_rows() {
     let output = run_v2("tests/fixtures/eval/images/ndl_accessibility_p2.png", None);
+    assert!(output.contains("(WCAG) は World Wide Web Consortium が"));
     assert!(output.contains("検討会」（事務局"));
     assert!(output.contains("国立国会図書館）が"));
     assert!(output.contains("発達障害等（発達性ディスレクシアを含\nむ）による"));
