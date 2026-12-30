@@ -90,6 +90,37 @@ fn capital_boundary(prefix: &str, before: &[Run], digit: Run, h: usize) -> Optio
     }
 }
 
+// Match isolated digits only before the first confirmed decimal, where the
+// beginning of the crop and the beginning of the text share an origin.
+fn spaced_singles(prefix: &str, groups: &[Run], anchor: Run, h: usize) -> Option<String> {
+    let positions: Vec<_> = prefix
+        .match_indices(|c: char| c.is_ascii_digit())
+        .filter_map(|(i, _)| {
+            (prefix[..i].ends_with(japanese) && prefix[i + 1..].starts_with(japanese)).then_some(i)
+        })
+        .collect();
+    if positions.is_empty() {
+        return None;
+    }
+    let count = (1..groups.len().saturating_sub(1))
+        .filter(|&i| {
+            let digit = groups[i];
+            digit.top.abs_diff(anchor.top) <= h / 12
+                && digit.bottom.abs_diff(anchor.bottom) <= h / 12
+                && integer_group(groups, i, 1, h)
+        })
+        .count();
+    if count != positions.len() {
+        return None;
+    }
+    let mut out = prefix.to_owned();
+    for at in positions.into_iter().rev() {
+        out.insert(at + 1, ' ');
+        out.insert(at, ' ');
+    }
+    Some(out)
+}
+
 pub(super) fn decimals(text: &str, crop: &CroppedImage) -> Option<String> {
     if text.contains(['/', '@']) || !text.chars().any(japanese) {
         return None;
@@ -120,6 +151,12 @@ pub(super) fn decimals(text: &str, crop: &CroppedImage) -> Option<String> {
     for (i, left, right) in tokens {
         let (j, (before, after)) = matches.next()?;
         let prefix = &text[offset..i - 1];
+        let spaced = if offset == 0 {
+            spaced_singles(prefix, &groups[..=j], groups[j + 1], crop.height)
+        } else {
+            None
+        };
+        let prefix = spaced.as_deref().unwrap_or(prefix);
         if let Some(at) = capital_boundary(prefix, &groups[..=j], groups[j + 1], crop.height) {
             result.push_str(&prefix[..at]);
             result.push(' ');

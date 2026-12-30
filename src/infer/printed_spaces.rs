@@ -565,6 +565,61 @@ mod tests {
         assert_eq!(run("値ABCDEF1.2倍", 9, 9, true), "値ABCDEF 1.2 倍");
     }
 
+    fn digit_then_decimal(gap: usize, top: usize) -> CroppedImage {
+        let mut prefix = sample(&[20, gap, 11, 9], 24);
+        let tail = decimal(9, 9, 18);
+        for (y, row) in prefix.data.chunks_exact_mut(prefix.width * 3).enumerate() {
+            if !(top..top + 18).contains(&y) {
+                row[(20 + gap) * 3..].fill(255);
+            }
+        }
+        let data = prefix
+            .data
+            .chunks_exact(prefix.width * 3)
+            .zip(tail.data.chunks_exact(tail.width * 3))
+            .flat_map(|(a, b)| a.iter().chain(b).copied())
+            .collect();
+        CroppedImage {
+            data,
+            width: prefix.width + tail.width,
+            height: 24,
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn isolated_digit_spacing_is_idempotent(gap in 1usize..30, digit in 0u8..10) {
+            let image = digit_then_decimal(gap, 3);
+            let raw = format!("第{digit}回2.5倍");
+            let expected = if (8..=24).contains(&gap) {
+                format!("第 {digit} 回 2.5 倍")
+            } else {
+                format!("第{digit}回 2.5 倍")
+            };
+            let actual = restore(&raw, &image).unwrap();
+            prop_assert_eq!(&actual, &expected);
+            prop_assert_eq!(restore(&actual, &image), None);
+        }
+    }
+
+    #[test]
+    fn single_digits_before_decimal_need_matching_count_gaps_and_baseline() {
+        let good = digit_then_decimal(9, 3);
+        assert_eq!(
+            restore("第3回2.5倍", &good).as_deref(),
+            Some("第 3 回 2.5 倍")
+        );
+        for bad in [digit_then_decimal(3, 3), digit_then_decimal(9, 0)] {
+            assert_eq!(restore("第3回2.5倍", &bad).as_deref(), Some("第3回 2.5 倍"));
+        }
+        for prefix in ["第 3 回", "第3回第5期", "第33回", "第３回"] {
+            assert_eq!(
+                restore(&format!("{prefix}2.5倍"), &good),
+                Some(format!("{prefix} 2.5 倍"))
+            );
+        }
+    }
+
     #[test]
     fn decimal_spaces_require_matching_image_evidence() {
         let crop = decimal(9, 9, 18);
