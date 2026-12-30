@@ -1465,6 +1465,39 @@ pub fn recognize_page_rgb_u8(
     }
     trace.lines("missing_context", &recognized_lines);
     #[cfg(feature = "inference")]
+    if !using_fallback
+        && options.enable_cascade
+        && let Some(pool30) = &cached_parseq.pool30
+    {
+        for i in 0..recognized_lines.len() {
+            if let Some(recovered) = crate::pipeline::detached_stop::recover(
+                &recognized_lines[i],
+                &data,
+                width,
+                height,
+                |crop| {
+                    Ok((
+                        pool30.recognize_rgb_u8(&crop.data, crop.width, crop.height)?,
+                        cached_parseq.pool100.recognize_rgb_u8(
+                            &crop.data,
+                            crop.width,
+                            crop.height,
+                        )?,
+                    ))
+                },
+            ) && recovered.confidence >= options.min_line_confidence
+            {
+                let [x, y, r, b] = recovered.bbox_xyxy;
+                if !recognized_lines.iter().enumerate().any(|(j, other)| {
+                    let [left, top, right, bottom] = other.bbox_xyxy;
+                    i != j && x < right && r > left && y < bottom && b > top
+                }) {
+                    recognized_lines[i] = recovered;
+                }
+            }
+        }
+    }
+    #[cfg(feature = "inference")]
     if options.enable_cascade
         && let Some(pool50) = &cached_parseq.pool50
     {
