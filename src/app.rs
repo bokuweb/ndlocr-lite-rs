@@ -556,7 +556,7 @@ impl CachedPageRecognizer {
     ) -> Result<Vec<parseq::RecognizeResult>> {
         let bounds: Vec<_> = crops.iter().map(|line| line.bbox_xyxy).collect();
         let isolated = crate::infer::dense_line_recovery::isolated_recovery_regions(&bounds);
-        for ((line, result), isolated) in crops.iter().zip(recognized.iter_mut()).zip(isolated) {
+        for ((line, result), &isolated) in crops.iter().zip(recognized.iter_mut()).zip(&isolated) {
             if options.enable_cascade
                 && isolated
                 && normalize_pred_char_bucket(line.pred_char_count) == 2.0
@@ -858,6 +858,9 @@ impl CachedPageRecognizer {
             {
                 *result = recovered;
             }
+        }
+        if options.enable_cascade {
+            crate::infer::printed_spaces::restore_repeated(crops, &mut recognized, &isolated);
         }
         Ok(recognized)
     }

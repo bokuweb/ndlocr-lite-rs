@@ -15,6 +15,40 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
     numbers::integers(restored.as_deref().unwrap_or(text), crop).or(restored)
 }
 
+// A weaker row still needs its own pixel evidence. Only stronger, independent
+// rows may confirm it, so a repair never becomes a vote for another repair.
+pub(crate) fn restore_repeated(
+    crops: &[crate::app::PreparedLineCrop],
+    lines: &mut [crate::infer::parseq::RecognizeResult],
+    isolated: &[bool],
+) {
+    let mut counts = std::collections::HashMap::new();
+    for ((crop, line), &alone) in crops.iter().zip(lines.iter()).zip(isolated) {
+        if alone
+            && !crop.is_vertical
+            && (0.98..=1.0).contains(&line.mean_confidence)
+            && line.text.matches(' ').nth(1).is_some()
+        {
+            *counts.entry(line.text.clone()).or_insert(0usize) += 1;
+        }
+    }
+    if !counts.values().any(|&n| n >= 2) {
+        return;
+    }
+    for ((crop, line), &alone) in crops.iter().zip(lines).zip(isolated) {
+        if alone
+            && !crop.is_vertical
+            && (0.95..0.98).contains(&line.mean_confidence)
+            && !line.text.contains(' ')
+            && let Some(candidate) = restore(&line.text, &crop.crop)
+            && counts.get(&candidate).is_some_and(|&n| n >= 2)
+            && candidate.replace(' ', "") == line.text
+        {
+            line.text = candidate;
+        }
+    }
+}
+
 fn restore_groups(text: &str, crop: &CroppedImage) -> Option<String> {
     let (w, h) = (crop.width, crop.height);
     let first = text.chars().next()?;
@@ -217,6 +251,50 @@ fn cell_count(ink: &[bool], height: usize) -> Option<usize> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    #[test]
+    fn repeated_spacing_requires_two_strong_rows_and_local_gaps() {
+        use crate::{app::PreparedLineCrop, infer::parseq::RecognizeResult};
+        let crop = sample(&[9, 43, 29, 3, 30, 38, 28, 4, 29, 3, 29], 32);
+        let rows: Vec<_> = (0..4)
+            .map(|i| PreparedLineCrop {
+                crop: crop.clone(),
+                bbox_xyxy: [0, 50 * i, crop.width as i32, 50 * i + 32],
+                confidence: 1.,
+                pred_char_count: 0.,
+                is_vertical: false,
+            })
+            .collect();
+        let base: Vec<_> = (0..4)
+            .map(|i| RecognizeResult {
+                text: if i % 2 == 0 {
+                    "2受付北入口"
+                } else {
+                    "2 受付 北入口"
+                }
+                .to_owned(),
+                mean_confidence: if i % 2 == 0 { 0.97 } else { 0.99 },
+            })
+            .collect();
+        let mut good = base.clone();
+        restore_repeated(&rows, &mut good, &[true; 4]);
+        assert!(good.iter().all(|l| l.text == "2 受付 北入口"));
+        for case in 0..7 {
+            let mut crops = rows.clone();
+            let mut lines = base.clone();
+            let mut isolated = [true; 4];
+            match case {
+                0 => lines[1].mean_confidence = 0.97,
+                1 => lines[3].text = "2 受付南 入口".into(),
+                2 => crops[0].crop.data.fill(255),
+                3 => crops[0].is_vertical = true,
+                4 => isolated[1] = false,
+                5 => lines[0].mean_confidence = 0.94,
+                _ => isolated[0] = false,
+            }
+            restore_repeated(&crops, &mut lines, &isolated);
+            assert_eq!(lines[0].text, "2受付北入口", "case {case}");
+        }
+    }
 
     fn sample(widths: &[usize], h: usize) -> CroppedImage {
         let mut row = Vec::new();
