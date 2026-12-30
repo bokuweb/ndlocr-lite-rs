@@ -33,12 +33,25 @@ pub(crate) fn restore_wrapped(lines: &mut [RecognizedLine], crops: &[PreparedLin
         let Some((end, after)) = lines[j].text.split_once(')') else {
             continue;
         };
+        let Some(b) = image(&lines[j]) else {
+            continue;
+        };
+        let separator = if after == "。" {
+            raised_separator(b, end)
+        } else {
+            None
+        };
         if end.contains(brackets)
             || after.contains(brackets)
-            || !end.chars().next_back().is_some_and(japanese)
-            || lines[i..=j].iter().any(|l| {
+            || (separator.is_none() && !end.ends_with(japanese))
+            || lines[i..=j].iter().enumerate().any(|(k, l)| {
+                let minimum = if i + k == j && separator.is_some() {
+                    0.94
+                } else {
+                    0.97
+                };
                 l.is_vertical
-                    || l.confidence < 0.97
+                    || !(minimum..=1.0).contains(&l.confidence)
                     || !l.text.chars().any(japanese)
                     || l.text.contains("://")
             })
@@ -54,14 +67,63 @@ pub(crate) fn restore_wrapped(lines: &mut [RecognizedLine], crops: &[PreparedLin
         {
             continue;
         }
-        if let (Some(a), Some(b)) = (image(&lines[i]), image(&lines[j]))
+        if let Some(a) = image(&lines[i])
             && wrapped_curve(a, before, inside, true)
-            && wrapped_curve(b, end, after, false)
+            && (separator.is_some() || wrapped_curve(b, end, after, false))
         {
             lines[i].text = lines[i].text.replace('(', "（");
             lines[j].text = lines[j].text.replace(')', "）");
+            if let Some(range) = separator {
+                lines[j].text.replace_range(range, "、");
+            }
         }
     }
+}
+
+// Raised figures have their own baseline. A Japanese comma sits near the
+// bottom of those figures, whereas a middle dot sits near their center.
+fn raised_separator(crop: &CroppedImage, text: &str) -> Option<std::ops::Range<usize>> {
+    let digit = |c: char| c.is_ascii_digit() || matches!(c, '０'..='９');
+    let prefix = text.strip_suffix(digit)?;
+    let before = prefix.strip_suffix(['・', '、'])?;
+    if !before.strip_suffix(digit)?.ends_with(japanese) {
+        return None;
+    }
+    let h = crop.height;
+    if h < 12 || crop.width.checked_mul(h)?.checked_mul(3)? != crop.data.len() {
+        return None;
+    }
+    let runs = crate::infer::ink_runs::runs(crop);
+    let [.., body, a, mark, b, close, stop] = runs.as_slice() else {
+        return None;
+    };
+    let raised = |r: &crate::infer::ink_runs::Run| {
+        r.top <= h / 8
+            && (r.bottom - r.top) * 3 >= h
+            && r.bottom * 2 <= h
+            && (r.right - r.left) * 8 >= h
+            && (r.right - r.left) * 2 <= h
+    };
+    let baseline = a.bottom.max(b.bottom);
+    if (body.bottom - body.top) * 3 < h * 2
+        || !raised(a)
+        || !raised(b)
+        || a.bottom.abs_diff(b.bottom) > h / 10
+        || b.left - a.left < h
+        || (b.left - a.left) * 2 > h * 3
+        || mark.top * 3 < baseline * 2
+        || mark.bottom.abs_diff(baseline) > h / 8
+        || (mark.right - mark.left) * 5 > h
+        || (mark.bottom - mark.top) * 5 > h
+        || (close.bottom - close.top) * 4 < h * 3
+        || !curve(crop, close.left, close.right, false)
+        || stop.top * 2 < h
+        || (stop.right - stop.left) * 2 > h
+        || stop.bottom * 4 < h * 3
+    {
+        return None;
+    }
+    Some(before.len()..prefix.len())
 }
 
 fn wrapped_curve(crop: &CroppedImage, before: &str, after: &str, opening: bool) -> bool {
@@ -395,6 +457,56 @@ mod tests {
             });
         }
         (rows, crops)
+    }
+
+    #[test]
+    fn raised_numbers_need_a_low_separator_and_two_confirmed_curves() {
+        for case in 0..10 {
+            let raw = match case {
+                5 => "末１２・３)。",
+                6 => "末３・５)。",
+                7 => "末3、5)。",
+                8 => "末3.5)。",
+                9 => "末3・5)続",
+                _ => "末3・5)。",
+            };
+            let (mut rows, mut crops) = wrapped_rows(24, &["記録(補足", raw]);
+            rows[1].confidence = if case == 4 { 0.91 } else { 0.95 };
+            if case == 3 {
+                crops[0].crop.data.fill(255);
+            }
+            let image = &mut crops[1].crop;
+            image.width = 94;
+            image.data = vec![255; 94 * 24 * 3];
+            let mut rect = |x: usize, y: usize, w: usize, h: usize| {
+                for j in y..y + h {
+                    image.data[(j * 94 + x) * 3..(j * 94 + x + w) * 3].fill(0);
+                }
+            };
+            rect(0, 1, 18, 22);
+            let top = if case == 2 { 9 } else { 0 };
+            rect(24, top, 6, 10);
+            rect(38, if case == 1 { 4 } else { 8 }, 3, 3);
+            rect(54, top, 7, 10);
+            for y in 1usize..23 {
+                rect(68 + (11 - y.abs_diff(12)) / 2, y, 2, 1);
+            }
+            rect(84, 16, 6, 7);
+            restore_wrapped(&mut rows, &crops);
+            match case {
+                0 | 7 => assert_eq!(rows[1].text, "末3、5）。"),
+                6 => assert_eq!(rows[1].text, "末３、５）。"),
+                _ => assert_eq!(rows[1].text, raw),
+            }
+            assert_eq!(
+                rows[0].text,
+                if matches!(case, 0 | 6 | 7) {
+                    "記録（補足"
+                } else {
+                    "記録(補足"
+                }
+            );
+        }
     }
 
     proptest! {
