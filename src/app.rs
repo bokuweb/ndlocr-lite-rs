@@ -752,6 +752,13 @@ impl CachedPageRecognizer {
                         &line.crop,
                         |rgb, w, h| self.pool100.recognize_horizontal_rgb_u8(rgb, w, h),
                     )
+                })
+                .or_else(|| {
+                    crate::infer::dense_line_recovery::recover_filename_marks(
+                        result,
+                        &line.crop,
+                        |rgb, w, h| self.pool100.recognize_horizontal_rgb_u8(rgb, w, h),
+                    )
                 }) {
                     *result = recovered;
                 }
@@ -1557,19 +1564,27 @@ pub fn recognize_page_rgb_u8(
     if options.enable_cascade
         && let Some(pool50) = &cached_parseq.pool50
     {
+        let mut read = |rgb: &[u8], w, h| {
+            Ok((
+                pool50.recognize_horizontal_rgb_u8(rgb, w, h)?,
+                cached_parseq
+                    .pool100
+                    .recognize_horizontal_rgb_u8(rgb, w, h)?,
+            ))
+        };
         crate::infer::dense_line_recovery::recover_clipped_katakana(
             &mut recognized_lines,
             &data,
             width,
             height,
-            |rgb, w, h| {
-                Ok((
-                    pool50.recognize_horizontal_rgb_u8(rgb, w, h)?,
-                    cached_parseq
-                        .pool100
-                        .recognize_horizontal_rgb_u8(rgb, w, h)?,
-                ))
-            },
+            &mut read,
+        );
+        crate::infer::dense_line_recovery::recover_clipped_reference(
+            &mut recognized_lines,
+            &data,
+            width,
+            height,
+            read,
         );
     }
     #[cfg(feature = "inference")]

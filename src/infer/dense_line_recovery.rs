@@ -1,6 +1,91 @@
 //! 極端に圧縮された横長行の短い初回結果を、同じモデルで再確認する。
 use crate::infer::parseq::RecognizeResult;
 
+pub(crate) fn recover_clipped_reference(
+    lines: &mut [crate::pipeline::connect::RecognizedLine],
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    mut read: impl FnMut(&[u8], usize, usize) -> anyhow::Result<(RecognizeResult, RecognizeResult)>,
+) {
+    use crate::pipeline::crop::{BBox, crop_rgb_u8};
+    for i in 0..lines.len() {
+        let line = &lines[i];
+        let Some(url) = line.text.strip_prefix(". ") else {
+            continue;
+        };
+        let [x, y, right, bottom] = line.bbox_xyxy;
+        if line.is_vertical
+            || x <= 0
+            || y < 0
+            || x >= right
+            || bottom <= y
+            || !url.is_ascii()
+            || url.contains(char::is_whitespace)
+        {
+            continue;
+        }
+        let Some((scheme, rest)) = url.split_once("://") else {
+            continue;
+        };
+        let Some((host, path)) = rest.split_once('/') else {
+            continue;
+        };
+        let Some((_, suffix)) = host.rsplit_once('.') else {
+            continue;
+        };
+        if !matches!(scheme, "http" | "https") || suffix.is_empty() {
+            continue;
+        }
+        let h = bottom - y;
+        let Some((left, link)) = lines.iter().find_map(|next| {
+            let [l, t, _, _] = next.bbox_xyxy;
+            let gap = t.saturating_sub(y);
+            if next.is_vertical
+                || l < 0
+                || l >= x
+                || x - l > h / 2
+                || !(h.saturating_mul(2)..=h.saturating_mul(5)).contains(&gap)
+            {
+                return None;
+            }
+            let link = next
+                .text
+                .strip_prefix("2 ")
+                .or_else(|| next.text.strip_prefix("２ "))?;
+            let (protocol, rest) = link.split_once("://")?;
+            let (domain, tail) = rest.split_once('/')?;
+            (scheme == protocol && path == tail && domain.rsplit_once('.')?.1 == suffix)
+                .then_some((l, link))
+        }) else {
+            continue;
+        };
+        if lines.iter().any(|other| {
+            let [l, t, r, b] = other.bbox_xyxy;
+            l < x && r > left && t < bottom && b > y
+        }) {
+            continue;
+        }
+        let bounds = BBox::new(left as usize, y as usize, right as usize, bottom as usize);
+        let Ok(crop) = crop_rgb_u8(rgb, width, height, bounds) else {
+            continue;
+        };
+        let Ok((a, b)) = read(&crop.data, crop.width, crop.height) else {
+            continue;
+        };
+        if a.text == b.text
+            && a.text.strip_prefix("1 ") == Some(link)
+            && [a.mean_confidence, b.mean_confidence]
+                .into_iter()
+                .all(|s| (0.99..=1.0).contains(&s) && s > line.confidence)
+        {
+            lines[i].text = a.text;
+            lines[i].confidence = a.mean_confidence.min(b.mean_confidence);
+            lines[i].bbox_xyxy[0] = left;
+        }
+    }
+}
+
 /// A truncated レ can look like 1. Require an ascending stroke across
 /// the original right edge before letting either model revisit the line.
 pub(crate) fn recover_clipped_katakana(
@@ -193,6 +278,112 @@ pub(crate) fn recover_path_spaces(
         }
         recognize(&rgb, width, height)
     })
+}
+
+// A faint baseline can lose an underscore entirely at a digit/letter
+// transition, or leave a space. Keep directory names and extensions exact.
+fn valid_filename_marks(base: &str, candidate: &str) -> bool {
+    let Some((dir, file)) = base.rsplit_once('/') else {
+        return false;
+    };
+    let Some((stem, ext)) = file.rsplit_once('.') else {
+        return false;
+    };
+    let Some((path, suffix)) = candidate.rsplit_once('.') else {
+        return false;
+    };
+    let Some((parent, name)) = path.rsplit_once('/') else {
+        return false;
+    };
+    if dir != parent || ext != suffix || candidate == base {
+        return false;
+    }
+    let mut chars = name.bytes().peekable();
+    let mut added = false;
+    for (i, c) in stem.bytes().enumerate() {
+        let prev = i.checked_sub(1).and_then(|j| stem.as_bytes().get(j));
+        if c == b' ' {
+            if !prev.is_some_and(u8::is_ascii_alphanumeric)
+                || !stem
+                    .as_bytes()
+                    .get(i + 1)
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                || chars.next() != Some(b'_')
+            {
+                return false;
+            }
+            continue;
+        }
+        if chars.peek() == Some(&b'_')
+            && c.is_ascii_alphabetic()
+            && prev.is_some_and(u8::is_ascii_digit)
+            && !added
+        {
+            chars.next();
+            added = true;
+        }
+        if chars.next() != Some(c) {
+            return false;
+        }
+    }
+    chars.next().is_none()
+}
+
+pub(crate) fn recover_filename_marks(
+    base: &RecognizeResult,
+    crop: &crate::pipeline::crop::CroppedImage,
+    mut read: impl FnMut(&[u8], usize, usize) -> anyhow::Result<RecognizeResult>,
+) -> Option<RecognizeResult> {
+    let (w, h) = (crop.width, crop.height);
+    let text = &base.text;
+    let (parent, file) = text.rsplit_once('/')?;
+    let (stem, ext) = file.rsplit_once('.')?;
+    if !(9..=24).contains(&h)
+        || w / h < 20
+        || w.checked_mul(h)?.checked_mul(3)? != crop.data.len()
+        || !(48..=100).contains(&text.len())
+        || !(0.95..=1.).contains(&base.mean_confidence)
+        || !parent.contains('/')
+        || !parent.bytes().all(|b| b.is_ascii_graphic())
+        || !(2..=5).contains(&ext.len())
+        || !ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        || stem.matches(['_', ' ']).count() < 2
+        || !stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_- ".contains(&b))
+        || (!stem.contains(' ')
+            && !stem
+                .as_bytes()
+                .windows(2)
+                .any(|p| p[0].is_ascii_digit() && p[1].is_ascii_alphabetic()))
+    {
+        return None;
+    }
+    for right in [0, 2] {
+        let width = w + right;
+        let stride = 3 * width;
+        let mut image = vec![255; stride.checked_mul(h + 2)?];
+        for (src, dst) in crop
+            .data
+            .chunks_exact(w * 3)
+            .zip(image.chunks_exact_mut(stride).skip(2))
+        {
+            dst[..src.len()].copy_from_slice(src);
+        }
+        let first = read(&image[stride..], width, h + 1).ok()?;
+        if !(0.99..=1.).contains(&first.mean_confidence) || !valid_filename_marks(text, &first.text)
+        {
+            continue;
+        }
+        let second = read(&image, width, h + 2).ok()?;
+        if first.text == second.text && (0.99..=1.).contains(&second.mean_confidence) {
+            return Some(RecognizeResult {
+                text: first.text,
+                mean_confidence: first.mean_confidence.min(second.mean_confidence),
+            });
+        }
+    }
+    None
 }
 
 /// Accept only corroborated underscores in a path, optionally with one

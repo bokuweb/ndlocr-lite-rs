@@ -752,3 +752,111 @@ fn clipped_katakana_rechecks_spacing_on_the_extended_crop() {
     assert_eq!(run(7, "館12階トイレ"), "館12階トイレ");
     assert_eq!(run(28, "館12階トイロ"), "館12階トイ1");
 }
+
+#[test]
+fn padded_filename_reads_only_recover_confirmed_underscores() {
+    let raw = "archive/2026/scans/series0123north_gallery final.png";
+    let good = "archive/2026/scans/series0123_north_gallery_final.png";
+    let crop = crate::pipeline::crop::CroppedImage {
+        width: 350,
+        height: 10,
+        data: vec![42; 350 * 10 * 3],
+    };
+    let run = |text: &str, second: &str| {
+        recover_filename_marks(&rec(raw, 0.99), &crop, |data, w, h| {
+            assert_eq!(data.len(), w * h * 3);
+            assert!(data[..w * (h - 10) * 3].iter().all(|&v| v == 255));
+            Ok(rec(if h == 11 { text } else { second }, 0.998))
+        })
+    };
+    assert_eq!(run(good, good).unwrap().text, good);
+    assert!(run(good, raw).is_none());
+    for bad in [
+        "series0124_north_gallery_final",
+        "series_0123north_gallery_final",
+        "series0123_northgallery_final",
+        "series0123_north_gal_lery_final",
+        "series0123_North_gallery_final",
+    ] {
+        let wrong = format!("archive/2026/scans/{bad}.png");
+        assert!(run(&wrong, &wrong).is_none());
+    }
+    for bad in [good.replace("scans", "scan"), good.replace("png", "jpg")] {
+        assert!(run(&bad, &bad).is_none());
+    }
+    assert!(
+        recover_filename_marks(&rec(raw, 0.99), &crop, |_, _, _| anyhow::bail!("failed")).is_none()
+    );
+    assert!(
+        recover_filename_marks(
+            &rec("ordinary text is not a path", 0.99),
+            &crop,
+            |_, _, _| panic!()
+        )
+        .is_none()
+    );
+}
+
+proptest! {
+    #[test]
+    fn filename_recovery_keeps_identifiers_and_existing_underscores(
+        number in 0..u32::MAX,
+        word in "[A-Za-z]{1,16}",
+        ext in "[a-z]{2,5}",
+    ) {
+        let prefix=format!("files/scans/session{number}");
+        let original=format!("{prefix}{word}_raw scan.{ext}");
+        let corrected=format!("{prefix}_{word}_raw_scan.{ext}");
+        prop_assert!(valid_filename_marks(&original,&corrected));
+        for changed in [
+            corrected.replace(&prefix,&format!("files/scans/session{}",number+1)),
+            corrected.replace("_raw_scan","raw_scan"),
+            corrected.replace("_raw_scan","_raw__scan"),
+        ] {
+            prop_assert!(!valid_filename_marks(&original,&changed));
+        }
+    }
+}
+
+#[test]
+fn clipped_reference_requires_two_independent_reads_and_a_matching_second_item() {
+    use crate::pipeline::connect::RecognizedLine;
+    let line = |text: &str, bbox_xyxy| RecognizedLine {
+        text: text.into(),
+        bbox_xyxy,
+        confidence: 0.95,
+        is_vertical: false,
+    };
+    let first = line(". https://exarnple.org/docs", [8, 0, 220, 16]);
+    let second = line("２ https://example.org/docs", [4, 48, 220, 64]);
+    let candidate = "1 https://example.org/docs";
+    let rgb = vec![255; 240 * 100 * 3];
+    for (other, score, expected) in [
+        (candidate, 0.995, true),
+        (candidate, 0.98, false),
+        ("1 https://example.org/doc", 0.999, false),
+    ] {
+        let mut lines = [second.clone(), first.clone()];
+        recover_clipped_reference(&mut lines, &rgb, 240, 100, |_, w, h| {
+            assert_eq!((w, h), (216, 16));
+            Ok((rec(candidate, 0.999), rec(other, score)))
+        });
+        assert_eq!(
+            lines[1].text,
+            if expected { candidate } else { &first.text }
+        );
+        assert_eq!(lines[1].bbox_xyxy[0], if expected { 4 } else { 8 });
+    }
+    for mut lines in [
+        vec![
+            first.clone(),
+            line("2 https://example.org/different", second.bbox_xyxy),
+        ],
+        vec![first.clone(), line(&second.text, [4, 82, 220, 98])],
+        vec![first, second, line("x", [1, 1, 7, 15])],
+    ] {
+        recover_clipped_reference(&mut lines, &rgb, 240, 100, |_, _, _| {
+            panic!("unrelated or occupied")
+        });
+    }
+}
