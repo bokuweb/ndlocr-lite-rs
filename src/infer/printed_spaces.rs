@@ -385,6 +385,113 @@ mod tests {
     }
 
     #[test]
+    fn quoted_numbers_keep_the_closing_mark_close_and_the_dash_separate() {
+        let mut quote = grouped_number(4, 10);
+        let end = quote.width - 22;
+        for row in quote.data.chunks_exact_mut(3 * quote.width) {
+            row[(end - 7) * 3..].fill(255);
+            row[(end - 7) * 3..(end + 2) * 3].fill(0);
+        }
+        assert_eq!(
+            restore("『年鑑2024』", &quote).as_deref(),
+            Some("『年鑑 2024』")
+        );
+        assert_eq!(
+            restore("「記録1999」", &quote).as_deref(),
+            Some("「記録 1999」")
+        );
+        assert_eq!(restore("「年鑑2024』", &quote), None);
+        assert_eq!(restore("『年鑑 2024』", &quote), None);
+        let mut dash = grouped_number(4, 10);
+        assert_eq!(restore("『年鑑2024-解説", &dash), None);
+        for (y, row) in dash.data.chunks_exact_mut(3 * dash.width).enumerate() {
+            if !(11..13).contains(&y) {
+                row[(dash.width - 22) * 3..].fill(255);
+            }
+        }
+        assert_eq!(
+            restore("『年鑑2024-解説", &dash).as_deref(),
+            Some("『年鑑 2024 -解説")
+        );
+        for bad in [
+            "『年鑑2024-01",
+            "『年鑑2024-",
+            "『年鑑2024-AB",
+            "番号2024-解説",
+            "『年鑑2024』",
+        ] {
+            assert_eq!(restore(bad, &dash), None);
+        }
+    }
+
+    #[test]
+    fn range_needs_two_digit_groups_and_a_low_centered_mark() {
+        let range = |top: usize| {
+            let mut crop = sample(
+                &[
+                    22, 10, 10, 3, 10, 3, 10, 3, 10, 4, 20, 4, 10, 3, 10, 3, 10, 3, 10, 10, 22,
+                ],
+                24,
+            );
+            for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+                if !(3..21).contains(&y) {
+                    row[32 * 3..(crop.width - 32) * 3].fill(255);
+                }
+                if !(top..top + 5).contains(&y) {
+                    row[85 * 3..105 * 3].fill(255);
+                }
+            }
+            crop
+        };
+        assert_eq!(
+            restore("調査2011～2021年", &range(9)).as_deref(),
+            Some("調査 2011～2021 年")
+        );
+        assert_eq!(restore("調査2011～2021年", &range(15)), None);
+        for text in [
+            "調査2011-2021年",
+            "調査2011～202年",
+            "調査2011～20210年",
+            "調査2011～2021A",
+            "調査 2011～2021 年",
+        ] {
+            assert_eq!(restore(text, &range(9)), None);
+        }
+    }
+
+    #[test]
+    fn short_numbers_need_long_digit_support_on_the_same_baseline() {
+        let scene = |gap: usize, lower: usize| {
+            let mut crop = sample(&[10, 3, 10, 3, 10, 9, 22, gap, 10, 3, 10, 9, 22], 24);
+            for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+                if !(3..21).contains(&y) {
+                    row[..36 * 3].fill(255);
+                }
+                if !(3 + lower..21 + lower).contains(&y) {
+                    row[(67 + gap) * 3..(90 + gap) * 3].fill(255);
+                }
+            }
+            crop
+        };
+        assert_eq!(
+            restore("123組45名", &scene(9, 0)).as_deref(),
+            Some("123 組 45 名")
+        );
+        for img in [scene(9, 3), scene(4, 0)] {
+            assert_eq!(restore("123組45名", &img).as_deref(), Some("123 組45名"));
+        }
+        assert_eq!(
+            restore("123組45名と67名", &scene(9, 0)).as_deref(),
+            Some("123 組45名と67名")
+        );
+        assert_eq!(restore("計45名", &grouped_number(2, 10)), None);
+        assert_eq!(
+            restore("123組45.6名", &scene(9, 0)).as_deref(),
+            Some("123 組45.6名")
+        );
+    }
+
+    #[test]
     fn standalone_integer_is_not_a_spacing_candidate() {
         let mut crop = sample(&[10, 3, 10, 3, 10, 3, 10], 24);
         for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {

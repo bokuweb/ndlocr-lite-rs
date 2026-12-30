@@ -169,6 +169,69 @@ fn integer_group(groups: &[Run], i: usize, n: usize, h: usize) -> bool {
     })
 }
 
+// A closing quote sits close to the digits, while a spaced horizontal
+// rule starts a new phrase. Neither is an ordinary Japanese text cell.
+fn quoted_number(text: &str, at: usize, crop: &CroppedImage) -> Option<String> {
+    if text.bytes().filter(u8::is_ascii_digit).count() != 4 {
+        return None;
+    }
+    let prefix = &text[..at];
+    let open = prefix.chars().rev().find(|c| "「『」』".contains(*c))?;
+    let mut tail = text[at + 4..].chars();
+    let dash = match (open, tail.next()?) {
+        ('「', '」') | ('『', '』') => false,
+        ('「' | '『', '-') if tail.next().is_some_and(japanese) => true,
+        _ => return None,
+    };
+    let h = crop.height;
+    let groups = runs(crop);
+    let mut candidates = (1..groups.len().saturating_sub(4)).filter(|&i| {
+        let mark = groups[i + 4];
+        let gap = mark.left - groups[i + 3].right;
+        let width = mark.right - mark.left;
+        let height = mark.bottom - mark.top;
+        let shape = if dash {
+            gap * 10 >= h * 3
+                && gap <= h
+                && width * 2 >= h
+                && width <= h
+                && height * 6 <= h
+                && (mark.top + mark.bottom).abs_diff(h) <= h / 3
+        } else {
+            gap <= h / 4 && width * 2 <= h && height * 5 >= h * 4
+        };
+        shape && integer_group(&groups[..i + 4], i, 4, h)
+    });
+    candidates.next()?;
+    if candidates.next().is_some() {
+        return None;
+    }
+    let mut out = text.to_owned();
+    if dash {
+        out.insert(at + 4, ' ');
+    }
+    out.insert(at, ' ');
+    Some(out)
+}
+
+// Four digits on each side of a wave dash share the same baseline.
+// The two narrow inner gaps must not be interpreted as word boundaries.
+fn range_group(groups: &[Run], i: usize, h: usize) -> bool {
+    let mark = groups[i + 4];
+    let width = mark.right - mark.left;
+    let height = mark.bottom - mark.top;
+    width * 2 >= h
+        && width <= h
+        && height * 8 >= h
+        && height * 3 <= h
+        && (mark.top + mark.bottom).abs_diff(h) <= h / 3
+        && mark.left - groups[i + 3].right <= h / 4
+        && groups[i + 5].left - mark.right <= h / 4
+        && groups[i].bottom.abs_diff(groups[i + 5].bottom) <= h / 12
+        && integer_group(&groups[..i + 4], i, 4, h)
+        && integer_group(&groups[i + 5..], 0, 4, h)
+}
+
 pub(super) fn integers(text: &str, crop: &CroppedImage) -> Option<String> {
     if !text
         .as_bytes()
@@ -180,46 +243,96 @@ pub(super) fn integers(text: &str, crop: &CroppedImage) -> Option<String> {
         return None;
     }
     let mut tokens = Vec::new();
+    let mut short = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
         let digits = &rest[start..];
         let n = digits.bytes().take_while(u8::is_ascii_digit).count();
         rest = &digits[n..];
-        if n < 3 {
-            continue;
-        }
         let at = text.len() - digits.len();
         let left = text[..at].chars().next_back();
+        if n < 3 {
+            if n == 2 && left.is_some_and(japanese) && rest.starts_with(japanese) {
+                short.push(at);
+            }
+            continue;
+        }
+        let range = n == 4
+            && rest
+                .strip_prefix('～')
+                .is_some_and(|s| s.bytes().take_while(u8::is_ascii_digit).count() == 4);
+        if range {
+            rest = &rest['～'.len_utf8() + 4..];
+        }
         let right = rest.chars().next();
+        if !range
+            && n == 4
+            && left.is_some_and(japanese)
+            && matches!(right, Some('」' | '』' | '-'))
+        {
+            return quoted_number(text, at, crop);
+        }
         if n > 4 || left.is_some_and(|c| !japanese(c)) || right.is_some_and(|c| !japanese(c)) {
             return None;
         }
-        tokens.push((at, n));
+        tokens.push((at, text.len() - rest.len(), if range { 9 } else { n }));
     }
     let groups = runs(crop);
+    let ranges = tokens.iter().any(|&(_, _, n)| n == 9);
     let mut matches = (0..groups.len()).filter_map(|i| {
+        if ranges && i + 9 <= groups.len() && range_group(&groups, i, crop.height) {
+            return Some((i, 9));
+        }
         (3..=4)
             .find(|&n| i + n <= groups.len() && integer_group(&groups, i, n, crop.height))
             .map(|n| (i, n))
     });
-    let mut result = String::new();
-    let mut offset = 0;
-    for (at, n) in tokens {
+    let mut aligned = Vec::new();
+    let mut spaces = Vec::new();
+    for (at, end, n) in tokens {
         let (i, count) = matches.next()?;
-        if n != count || (i == 0) != (at == 0) || (i + n == groups.len()) != (at + n == text.len())
-        {
+        if n != count || (i == 0) != (at == 0) || (i + n == groups.len()) != (end == text.len()) {
             return None;
         }
-        result.push_str(&text[offset..at]);
+        aligned.push((at, i));
         if at > 0 {
-            result.push(' ');
+            spaces.push(at);
         }
-        result.push_str(&text[at..at + n]);
-        if at + n < text.len() {
-            result.push(' ');
+        if end < text.len() {
+            spaces.push(end);
         }
-        offset = at + n;
+    }
+    if matches.next().is_some() {
+        return None;
+    }
+    if !short.is_empty() {
+        let h = crop.height;
+        let pairs: Vec<_> = (1..groups.len().saturating_sub(2))
+            .filter(|&i| integer_group(&groups, i, 2, h))
+            .collect();
+        // Require the same order relative to every verified integer.
+        if pairs.len() == short.len()
+            && short.iter().zip(&pairs).all(|(&at, &i)| {
+                aligned.iter().all(|&(pos, j)| (at < pos) == (i < j))
+                    && aligned.iter().any(|&(_, j)| {
+                        groups[j].bottom.abs_diff(groups[i].bottom) <= h / 12
+                            && groups[j].top.abs_diff(groups[i].top) <= h / 12
+                    })
+            })
+        {
+            for at in short {
+                spaces.extend([at, at + 2]);
+            }
+        }
+    }
+    spaces.sort_unstable();
+    let mut result = String::with_capacity(text.len() + spaces.len());
+    let mut offset = 0;
+    for at in spaces {
+        result.push_str(&text[offset..at]);
+        result.push(' ');
+        offset = at;
     }
     result.push_str(&text[offset..]);
-    matches.next().is_none().then_some(result)
+    Some(result)
 }

@@ -94,6 +94,23 @@ fn compact_symbol(crop: &CroppedImage, start: usize, end: usize) -> bool {
     })
 }
 
+// The digit and the degree sign can occupy consecutive columns while
+// remaining separate components. Never cut through a component.
+fn after_digit(crop: &CroppedImage, start: usize, end: usize) -> Option<usize> {
+    let h = crop.height;
+    let parts = components_in_region(&crop.data, crop.width, [start, 0, end, h], INK)?;
+    let digit = parts.iter().find(|p| p.bounds[0] == start)?;
+    let [_, top, split, bottom] = digit.bounds;
+    if !(h / 4..=h * 2 / 3).contains(&(split - start))
+        || bottom - top < h * 3 / 5
+        || !(h * 3 / 4..=h * 5 / 4).contains(&(end - split))
+        || parts.iter().filter(|p| p.bounds[0] < split).count() != 1
+    {
+        return None;
+    }
+    Some(split)
+}
+
 fn locate(crop: &CroppedImage) -> Option<(usize, usize)> {
     let (w, h) = (crop.width, crop.height);
     let ink = |x: usize, y: usize| {
@@ -116,9 +133,19 @@ fn locate(crop: &CroppedImage) -> Option<(usize, usize)> {
         while x < w && occupied(x) {
             x += 1;
         }
-        if start == 0 || x == w || x - start < h * 3 / 4 || x - start > h * 5 / 4 {
+        if start == 0 || x == w || x - start < h * 3 / 4 {
             continue;
         }
+        let start = if x - start <= h * 5 / 4 {
+            start
+        } else if h < 16 && x - start <= 2 * h {
+            let Some(split) = after_digit(crop, start, x) else {
+                continue;
+            };
+            split
+        } else {
+            continue;
+        };
         if h < 16 {
             if compact_symbol(crop, start, x) && candidate.replace((start, x)).is_some() {
                 return None;
@@ -206,8 +233,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn compact_ring_can_touch_the_letter_but_must_have_a_white_center() {
+    fn compact_sample() -> CroppedImage {
         let mut image = CroppedImage {
             width: 60,
             height: 12,
@@ -238,6 +264,40 @@ mod tests {
                 }
             }
         }
+        image
+    }
+
+    #[test]
+    fn adjacent_digit_stays_in_the_prefix_and_its_strokes_are_not_cut() {
+        let mut image = compact_sample();
+        for y in 2..10 {
+            let row = &mut image.data[y * 180..(y + 1) * 180];
+            row[16 * 3..18 * 3].fill(0);
+            if y == 7 {
+                row[14 * 3..20 * 3].fill(0);
+            }
+        }
+        let mut parts = [(20, "室温24"), (29, "を維持")].into_iter();
+        let out = recover(&rec("室温24Cを維持"), &image, |part| {
+            let (width, text) = parts.next().unwrap();
+            assert_eq!(part.width, width);
+            Ok(rec(text))
+        })
+        .unwrap();
+        assert_eq!(out.text, "室温24℃を維持");
+        for y in 2..=7 {
+            image.data[(y * 60 + 19) * 3..(y * 60 + 20) * 3].fill(0);
+        }
+        assert!(recover(&rec("室温24Cを維持"), &image, |_| panic!()).is_none());
+    }
+
+    #[test]
+    fn compact_ring_can_touch_the_letter_but_must_have_a_white_center() {
+        let image = compact_sample();
+        let set = |img: &mut CroppedImage, x: usize, y: usize, v: u8| {
+            let i = (y * 60 + x + 20) * 3;
+            img.data[i..i + 3].fill(v);
+        };
         let mut parts = ["外気は7", "まで"].into_iter();
         let out = recover(&rec("外気は7Cまで"), &image, |_| {
             Ok(rec(parts.next().unwrap()))

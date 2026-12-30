@@ -57,7 +57,7 @@ pub(crate) fn recover_clipped_katakana(
             && a.text == b.text
             && a.text.strip_suffix('レ') == Some(prefix)
         {
-            lines[i].text = a.text;
+            lines[i].text = crate::infer::printed_spaces::restore(&a.text, &crop).unwrap_or(a.text);
             lines[i].confidence = a.mean_confidence.min(b.mean_confidence);
             lines[i].bbox_xyxy[2] = end;
         }

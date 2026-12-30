@@ -307,10 +307,10 @@ fn official_v2_cli_recovers_clipped_katakana_and_preserves_final_digits() {
     assert!(first.contains("304号（申\n立時の住所"));
     assert!(first.contains("家ビル1階）"));
     assert!(first.contains("2－705号）"));
-    assert!(first.lines().any(|s| s.ends_with("8マーレ")));
+    assert!(first.lines().any(|s| s.ends_with("8 マーレ")));
     assert!(first.lines().any(|s| s.ends_with("66番地1")));
     let second = run_v2("tests/fixtures/kanpo_layout/heldout-page.png", None);
-    assert!(second.lines().any(|s| s.ends_with("プラチナパレ")));
+    assert!(second.lines().any(|s| s.ends_with("1 プラチナパレ")));
     assert!(second.lines().any(|s| s.ends_with("美ら桜3")));
 }
 
@@ -346,6 +346,10 @@ fn official_v2_cli_preserves_celsius_after_integer_and_decimal_values() {
     assert!(body.contains("工業化以前に 100 年"));
     assert!(body.contains("100 年に約 2.8 回"));
     assert!(body.contains("約 5.3 回"));
+    assert!(body.contains("『日本の気候変動 2025』"));
+    assert!(body.contains("約 67 回"));
+    assert!(body.contains("約 99 回"));
+    assert!(body.contains("気温が 1898～2024 年の間に 100 年"));
     assert_eq!(body.matches("℃").count(), 5);
     assert_eq!(body.matches("2℃上昇").count(), 2);
     assert_eq!(body.matches("4℃上昇").count(), 2);

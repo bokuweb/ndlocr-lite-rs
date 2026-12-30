@@ -715,3 +715,40 @@ fn compact_marks_require_consensus_after_padding() {
     );
     assert!(confirm_compact_marks(&base, &input, 240, 16, |_, _, _| panic!()).is_none());
 }
+
+#[test]
+fn clipped_katakana_rechecks_spacing_on_the_extended_crop() {
+    use crate::pipeline::connect::RecognizedLine;
+    let run = |gap: usize, alternative: &str| {
+        let width = 145 + gap;
+        let mut lines = [RecognizedLine {
+            bbox_xyxy: [0, 0, width as i32 - 18, 24],
+            text: "館12階トイ1".into(),
+            confidence: 0.99,
+            is_vertical: false,
+        }];
+        let mut rgb = vec![255; width * 24 * 3];
+        for y in 3..21 {
+            for x in (0..72)
+                .chain(72 + gap..93 + gap)
+                .chain(96 + gap..117 + gap)
+                .chain(120 + gap..123 + gap)
+            {
+                let i = (y * width + x) * 3;
+                rgb[i..i + 3].fill(0);
+            }
+        }
+        for x in 126 + gap..140 + gap {
+            let y = 20 - (x - 126 - gap) / 2;
+            let i = (y * width + x) * 3;
+            rgb[i..i + 3].fill(0);
+        }
+        recover_clipped_katakana(&mut lines, &rgb, width, 24, |_, _, _| {
+            Ok((rec("館12階トイレ", 0.9998), rec(alternative, 0.9997)))
+        });
+        lines[0].text.clone()
+    };
+    assert_eq!(run(28, "館12階トイレ"), "館12階 トイレ");
+    assert_eq!(run(7, "館12階トイレ"), "館12階トイレ");
+    assert_eq!(run(28, "館12階トイロ"), "館12階トイ1");
+}
