@@ -144,6 +144,7 @@ fn official_v2_cli_uses_deim_and_recognizes_a_vertical_handwritten_page() {
     let lines = trace["stages"]["reading_order"].as_array().unwrap();
     assert_eq!(lines.len(), 6);
     assert_eq!(lines[0]["text"], "春はあけぼの。");
+    assert_eq!(lines[2]["text"], "すこしあかりて、紫だちたる");
     assert!(lines.iter().all(|line| line["is_vertical"] == true));
     assert!(
         trace["body"]
@@ -203,6 +204,11 @@ fn official_v2_cli_preserves_both_link_prefixes_after_numbered_labels() {
 fn official_v2_cli_keeps_five_handwritten_rows_and_recovers_the_last_line() {
     let output = run_v2("tests/fixtures/horizontal_handwriting/page.png", None);
     assert_eq!(output.lines().count(), 5, "{output}");
+    assert!(
+        output.lines().nth(1).unwrap().starts_with("日くらし、"),
+        "{output}"
+    );
+    assert!(output.contains("心に移りゆくよしなし事を、"), "{output}");
     assert!(
         output
             .trim_end()

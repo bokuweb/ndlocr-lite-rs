@@ -810,6 +810,47 @@ impl CachedPageRecognizer {
             {
                 result.text = text;
             }
+            if options.enable_cascade
+                && isolated
+                && line.is_vertical
+                && let Some(pool) = &self.pool50
+                && let Some(recovered) =
+                    crate::infer::faint_vertical_prefix::recover(result, &line.crop, |trimmed| {
+                        let crop = &line.crop;
+                        Ok((
+                            pool.recognize_rgb_u8(&crop.data, crop.width, crop.height)?,
+                            self.pool100.recognize_rgb_u8(
+                                trimmed,
+                                crop.width,
+                                trimmed.len() / (crop.width * 3),
+                            )?,
+                        ))
+                    })
+            {
+                *result = recovered;
+            }
+            if options.enable_cascade
+                && isolated
+                && !line.is_vertical
+                && let Some(pool50) = &self.pool50
+            {
+                let read = |pool: &ParseqPool, c: &crate::pipeline::crop::CroppedImage| {
+                    pool.recognize_horizontal_rgb_u8(&c.data, c.width, c.height)
+                };
+                let recovered =
+                    crate::infer::tall_leading_glyph::recover(result, &line.crop, || {
+                        Ok((read(pool50, &line.crop)?, read(&self.pool100, &line.crop)?))
+                    })
+                    .or_else(|| {
+                        let pool30 = self.pool30.as_ref()?;
+                        crate::infer::wide_first_glyph::recover(result, &line.crop, |c| {
+                            Ok([read(pool30, c)?, read(pool50, c)?, read(&self.pool100, c)?])
+                        })
+                    });
+                if let Some(recovered) = recovered {
+                    *result = recovered;
+                }
+            }
             if options.restore_digit_width
                 && !line.is_vertical
                 && let Some(text) = crate::infer::digit_width::restore(

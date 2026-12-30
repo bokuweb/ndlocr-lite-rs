@@ -93,3 +93,12 @@ pub(crate) mod printed_spaces;
 
 #[cfg(any(feature = "inference", test))]
 pub(crate) mod printed_minus;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod faint_vertical_prefix;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod wide_first_glyph;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod tall_leading_glyph;
