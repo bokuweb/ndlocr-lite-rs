@@ -197,3 +197,11 @@ tools/run_eval_rust_ab.sh \
 22文字/22単語指標が退行したため採用判断を撤回した。
 [比例組版の結果](punctuation_space_proportional_controls.md) と
 [同じ文字集合のconfidenceを比較するGの先行仕様](punctuation_space_matched_confidence.md)を参照する。
+
+### scaned0 の転記確認
+
+`tests/fixtures/eval/images/scaned0.png` の第3条、左上原点の画素範囲
+`[962, 353, 1762, 395)` に「自然環境保全活動と漁村振興活動」と印刷されている。
+この箇所は原画像のまま転記し、専用ルール適用時にも語句を変更しない。
+旧転記「水産振興活動」との差は正解データの訂正として扱う。訂正前後の
+CER を直接比較せず、比較する全システムを同じ正解で再集計する。
