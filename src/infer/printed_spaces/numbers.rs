@@ -146,12 +146,24 @@ pub(super) fn decimals(text: &str, crop: &CroppedImage) -> Option<String> {
 fn integer_group(groups: &[Run], i: usize, n: usize, h: usize) -> bool {
     let digits = &groups[i..i + n];
     let first = digits[0];
-    let separated = |gap: usize| gap * 10 >= h * 3 && gap <= h;
-    if i > 0 && !separated(first.left - groups[i - 1].right) {
-        return false;
-    }
-    if let Some(next) = groups.get(i + n)
-        && !separated(next.left - digits[n - 1].right)
+    let left = i.checked_sub(1).map(|j| first.left - groups[j].right);
+    let right = groups
+        .get(i + n)
+        .map(|next| next.left - digits[n - 1].right);
+    // For an anchored single digit, rounding may move a pixel from one
+    // gap to the other. Preserve the minimum total width across both.
+    let minimum = if let (1, Some(a), Some(b)) = (n, left, right) {
+        if (a + b) * 5 < h * 3 {
+            return false;
+        }
+        (h * 3 + 5) / 10
+    } else {
+        (h * 3).div_ceil(10)
+    };
+    if [left, right]
+        .into_iter()
+        .flatten()
+        .any(|gap| !(minimum..=h).contains(&gap))
     {
         return false;
     }

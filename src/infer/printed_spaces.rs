@@ -591,7 +591,7 @@ mod tests {
         fn isolated_digit_spacing_is_idempotent(gap in 1usize..30, digit in 0u8..10) {
             let image = digit_then_decimal(gap, 3);
             let raw = format!("第{digit}回2.5倍");
-            let expected = if (8..=24).contains(&gap) {
+            let expected = if (7..=24).contains(&gap) {
                 format!("第 {digit} 回 2.5 倍")
             } else {
                 format!("第{digit}回 2.5 倍")
@@ -599,6 +599,38 @@ mod tests {
             let actual = restore(&raw, &image).unwrap();
             prop_assert_eq!(&actual, &expected);
             prop_assert_eq!(restore(&actual, &image), None);
+        }
+    }
+
+    #[test]
+    fn rounded_single_digit_gaps_need_enough_combined_whitespace() {
+        let image = |left, right| {
+            let mut crop = sample(&[16, left, 8, right, 16, 6, 8, 2, 2, 2, 8, 6, 16], 18);
+            let first = 16 + left;
+            let decimal = first + 8 + right + 16 + 6;
+            for (y, row) in crop.data.chunks_exact_mut(crop.width * 3).enumerate() {
+                if !(2..16).contains(&y) {
+                    row[first * 3..(first + 8) * 3].fill(255);
+                    row[decimal * 3..(decimal + 22) * 3].fill(255);
+                }
+                if !(14..16).contains(&y) {
+                    row[(decimal + 10) * 3..(decimal + 12) * 3].fill(255);
+                }
+            }
+            crop
+        };
+        for (left, right, expected) in [
+            (6, 5, "全 4 巻 1.2 倍"),
+            (5, 6, "全 4 巻 1.2 倍"),
+            (5, 5, "全4巻 1.2 倍"),
+            (4, 8, "全4巻 1.2 倍"),
+            (8, 4, "全4巻 1.2 倍"),
+            (5, 19, "全4巻 1.2 倍"),
+        ] {
+            assert_eq!(
+                restore("全4巻1.2倍", &image(left, right)).as_deref(),
+                Some(expected)
+            );
         }
     }
 

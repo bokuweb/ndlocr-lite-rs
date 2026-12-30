@@ -10,12 +10,16 @@ pub(super) struct Run {
 }
 
 pub(super) fn runs(crop: &CroppedImage) -> Vec<Run> {
+    runs_at(crop, 160)
+}
+
+pub(super) fn runs_at(crop: &CroppedImage, threshold: u8) -> Vec<Run> {
     let mut groups = Vec::new();
     let mut current: Option<Run> = None;
     for x in 0..crop.width {
         for y in 0..crop.height {
             let i = (y * crop.width + x) * 3;
-            if crop.data[i..i + 3].iter().all(|&v| v < 160) {
+            if crop.data[i..i + 3].iter().all(|&v| v < threshold) {
                 let run = current.get_or_insert(Run {
                     left: x,
                     right: x + 1,

@@ -1,6 +1,7 @@
 //! Restore paired em dashes inside Japanese quotations in reading order.
 use crate::{
     app::PreparedLineCrop,
+    infer::ink_runs::{self, Run},
     pipeline::{connect::RecognizedLine, crop::CroppedImage},
 };
 
@@ -38,6 +39,45 @@ fn quoted(text: &str) -> bool {
             .is_some_and(|tail| !tail.contains(brackets))
 }
 
+fn dash_geometry(mark: Run, h: usize) -> Option<(f64, f64)> {
+    let length = (mark.right - mark.left) as f64 / h as f64;
+    let center = (mark.left + mark.right) as f64 / 2.0;
+    ((0.45..=1.1).contains(&length)
+        && (mark.bottom - mark.top) * 6 <= h
+        && (mark.bottom + mark.top).abs_diff(h) * 4 <= h)
+        .then_some((center, length))
+}
+
+// A faint connection can join the last dash to a closing bracket. Require
+// both a dark horizontal stroke and the remaining upright in the same run.
+fn touching_bracket(crop: &CroppedImage, marks: &[Run], expected: f64) -> Option<f64> {
+    let h = crop.height;
+    let dark = ink_runs::runs_at(crop, 112);
+    let mut candidates = dark.iter().enumerate().filter_map(|(i, &bar)| {
+        let (center, length) = dash_geometry(bar, h)?;
+        if (center - expected).abs() > h as f64 * 0.75 {
+            return None;
+        }
+        let joined = marks.iter().find(|m| {
+            m.left <= bar.left
+                && bar.left - m.left <= 1
+                && m.right > bar.right
+                && (m.bottom - m.top) * 2 >= h
+        })?;
+        let next = dark.get(i + 1)?;
+        if !(1..=2).contains(&(next.left - bar.right)) {
+            return None;
+        }
+        dark[i + 1..]
+            .iter()
+            .take_while(|r| r.right <= joined.right)
+            .any(|r| (r.bottom - r.top) * 2 >= h)
+            .then_some(length)
+    });
+    let length = candidates.next()?;
+    candidates.next().is_none().then_some(length)
+}
+
 // Project half- and full-width cells to locate the mark, then measure the
 // entire isolated ink run. A short hyphen or a low stroke isn't a dash.
 fn widths(text: &str, crop: &CroppedImage) -> Option<Vec<f64>> {
@@ -55,18 +95,20 @@ fn widths(text: &str, crop: &CroppedImage) -> Option<Vec<f64>> {
         .match_indices('-')
         .map(|(i, _)| (units(&text[..i]) + 1.0) * pitch);
     let mut lengths = Vec::new();
-    for mark in crate::infer::ink_runs::runs(crop) {
-        let length = (mark.right - mark.left) as f64 / h as f64;
-        if (0.45..=1.1).contains(&length)
-            && (mark.bottom - mark.top) * 6 <= h
-            && (mark.bottom + mark.top).abs_diff(h) * 4 <= h
-        {
-            let center = (mark.left + mark.right) as f64 / 2.0;
+    let marks = ink_runs::runs(crop);
+    for &mark in &marks {
+        if let Some((center, length)) = dash_geometry(mark, h) {
             if (center - positions.next()?).abs() > h as f64 * 0.75 {
                 return None;
             }
             lengths.push(length);
         }
+    }
+    if let Some(expected) = positions.next() {
+        if !text.rsplit_once('-')?.1.starts_with(['」', '』']) {
+            return None;
+        }
+        lengths.push(touching_bracket(crop, &marks, expected)?);
     }
     positions.next().is_none().then_some(lengths)
 }
@@ -151,6 +193,36 @@ mod tests {
                 pred_char_count: 0.,
             },
         )
+    }
+
+    #[test]
+    fn faint_contact_can_separate_the_last_dash_from_a_dark_closing_bracket() {
+        let raw = "『風景-空と海-』";
+        for (bridge, vertical, cell, expected) in [
+            (140, 0, 7, true),
+            (80, 0, 7, false),
+            (140, 145, 7, false),
+            (140, 0, 3, false),
+        ] {
+            let (mut line, mut image) = row(raw, 0, &[(3, 12), (7, 12)]);
+            let x = cell * 20 + 16;
+            let crop = &mut image.crop;
+            let i = (crop.width * 9 + x) * 3;
+            crop.data[i..i + 3].fill(bridge);
+            for y in 1..19 {
+                let at = (crop.width * y + x + 1) * 3;
+                crop.data[at..at + 6].fill(vertical);
+            }
+            restore(std::slice::from_mut(&mut line), &[image]);
+            assert_eq!(
+                line.text,
+                if expected {
+                    "『風景—空と海—』"
+                } else {
+                    raw
+                }
+            );
+        }
     }
 
     #[test]
