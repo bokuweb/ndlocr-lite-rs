@@ -1,17 +1,6 @@
 //! Align Japanese text fields with the gaps before a hyphenated number.
 use super::{CroppedImage, japanese};
-use crate::infer::ink_runs::{Run, runs};
-
-fn aligned_digit(r: Run, anchor: Run, h: usize) -> bool {
-    let width = r.right - r.left;
-    let height = r.bottom - r.top;
-    width * 6 >= h
-        && width * 3 <= h * 2
-        && height * 5 >= h * 3
-        && height * 10 <= h * 9
-        && r.top.abs_diff(anchor.top) <= h / 8
-        && r.bottom.abs_diff(anchor.bottom) <= h / 8
-}
+use crate::infer::ink_runs::{Run, aligned_digit, runs, separated_digits};
 
 fn parenthesized_boundary(suffix: &str, groups: &[Run], anchor: Run, h: usize) -> Option<usize> {
     let body = suffix
@@ -29,12 +18,7 @@ fn parenthesized_boundary(suffix: &str, groups: &[Run], anchor: Run, h: usize) -
     }
     let start = rest.len().checked_sub(n)?;
     let digits = &rest[start..];
-    let gap = digits[0].left - rest.get(start.checked_sub(1)?)?.right;
-    if gap * 10 < h * 3
-        || gap > h
-        || !digits.iter().all(|&r| aligned_digit(r, anchor, h))
-        || digits.windows(2).any(|p| (p[1].left - p[0].right) * 3 > h)
-    {
+    if !separated_digits(*rest.get(start.checked_sub(1)?)?, digits, anchor, h) {
         return None;
     }
     Some(suffix.len() - n - suffix.chars().next_back()?.len_utf8())

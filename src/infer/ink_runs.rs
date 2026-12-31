@@ -9,6 +9,28 @@ pub(super) struct Run {
     pub(super) bottom: usize,
 }
 
+pub(super) fn aligned_digit(r: Run, anchor: Run, h: usize) -> bool {
+    let width = r.right - r.left;
+    let height = r.bottom - r.top;
+    width * 6 >= h
+        && width * 3 <= h * 2
+        && height * 5 >= h * 3
+        && height * 10 <= h * 9
+        && r.top.abs_diff(anchor.top) <= h / 8
+        && r.bottom.abs_diff(anchor.bottom) <= h / 8
+}
+
+pub(super) fn separated_digits(previous: Run, digits: &[Run], anchor: Run, h: usize) -> bool {
+    let Some(first) = digits.first() else {
+        return false;
+    };
+    let gap = first.left - previous.right;
+    gap * 10 >= h * 3
+        && gap <= h
+        && digits.iter().all(|&r| aligned_digit(r, anchor, h))
+        && digits.windows(2).all(|p| (p[1].left - p[0].right) * 3 <= h)
+}
+
 pub(super) fn runs(crop: &CroppedImage) -> Vec<Run> {
     runs_at(crop, 160)
 }

@@ -235,12 +235,17 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
         .then(|| format!("{before}（{label}：{value}）{after}"));
     }
     if after.is_empty() {
+        if !before.chars().any(japanese) || before.contains([')', '（', '）']) {
+            return None;
+        }
+        if before.ends_with(|c: char| c.is_ascii_digit()) && numbered_label(crop, inside).is_some()
+        {
+            return Some(format!("{before}（{inside}）"));
+        }
         let label = inside.strip_suffix(|c: char| c.is_ascii_digit());
         let kana_or_kanji = label.unwrap_or(inside);
         return (!kana_or_kanji.is_empty()
             && kana_or_kanji.chars().all(japanese)
-            && before.chars().any(japanese)
-            && !before.contains([')', '（', '）'])
             && trailing_pair(crop, inside.chars().count(), label.is_some()))
         .then(|| format!("{before}（{inside}）"));
     }
@@ -267,6 +272,40 @@ pub(crate) fn restore(text: &str, crop: &CroppedImage) -> Option<String> {
         return None;
     }
     Some(format!("{before}（{inside}）{after}"))
+}
+
+// The label uses Japanese cells, but the final digits have their own pitch.
+fn numbered_label(crop: &CroppedImage, inside: &str) -> Option<()> {
+    let prefix = inside.trim_end_matches(|c: char| c.is_ascii_digit());
+    let n = inside.len() - prefix.len();
+    let label = prefix.strip_suffix(' ').unwrap_or(prefix);
+    let cells = label.chars().count();
+    if !(3..=6).contains(&n) || !(1..=6).contains(&cells) || !label.chars().all(japanese) {
+        return None;
+    }
+    let h = crop.height;
+    let runs = crate::infer::ink_runs::runs(crop);
+    let (close, rest) = runs.split_last()?;
+    let (left, digits) = rest.split_at(rest.len().checked_sub(n)?);
+    let last = left.last()?;
+    if !crate::infer::ink_runs::separated_digits(*last, digits, digits[0], h)
+        || close.left - digits.last()?.right > h / 3
+        || !curve(crop, close.left, close.right, false)
+    {
+        return None;
+    }
+    left.windows(3).rev().find(|p| {
+        let open = p[1];
+        let outer = open.left - p[0].right;
+        let span = last.right - open.right;
+        outer * 2 >= h
+            && outer <= h
+            && p[2].left - open.right <= h / 3
+            && span * 10 >= 9 * cells * h
+            && span * 10 <= (11 * cells + 3) * h
+            && curve(crop, open.left, open.right, true)
+    })?;
+    Some(())
 }
 
 // At a cropped line end there is no outer margin after the closing mark.
@@ -674,6 +713,55 @@ mod tests {
             width: w,
             height: h,
             data,
+        }
+    }
+
+    #[test]
+    fn trailing_digit_group_needs_both_curves_and_aligned_digits() {
+        let image = |gap, mirror, short| {
+            let crop = trailing(32, gap, mirror);
+            let width = crop.width + 55;
+            let mut data = vec![255; width * 32 * 3];
+            for (y, row) in data.chunks_exact_mut(width * 3).enumerate() {
+                let old = &crop.data[y * crop.width * 3..][..crop.width * 3];
+                let cut = (crop.width - 12) * 3;
+                row[..cut].copy_from_slice(&old[..cut]);
+                row[cut + 165..].copy_from_slice(&old[cut..]);
+                for i in 0..3 {
+                    let x = crop.width - 5 + i * 18;
+                    if (3..29).contains(&y) && !(short && i == 1 && y < 19) {
+                        row[x * 3..(x + 13) * 3].fill(0);
+                    }
+                }
+            }
+            CroppedImage {
+                width,
+                height: 32,
+                data,
+            }
+        };
+        let good = image(22, true, false);
+        for label in ["別表321", "別表 007"] {
+            assert_eq!(
+                restore(&format!("案内12({label})"), &good),
+                Some(format!("案内12（{label}）"))
+            );
+        }
+        for text in [
+            "案内12(別表4321)",
+            "案内12(別321)",
+            "案内12(AB321)",
+            "案内12 (別表321)",
+            "案内12(別表32)",
+        ] {
+            assert_eq!(restore(text, &good), None, "{text}");
+        }
+        for bad in [
+            image(5, true, false),
+            image(22, false, false),
+            image(22, true, true),
+        ] {
+            assert_eq!(restore("案内12(別表321)", &bad), None);
         }
     }
 
