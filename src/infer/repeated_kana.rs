@@ -3,7 +3,6 @@ use super::parseq::RecognizeResult;
 use std::collections::HashMap;
 
 fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    let boundary = |c| !matches!(c, 'ァ'..='ヺ' | 'ー');
     let mut offset = 0;
     text.split_inclusive(boundary).filter_map(move |part| {
         let start = offset;
@@ -45,7 +44,11 @@ struct Votes {
     strong: usize,
 }
 
-pub(crate) fn restore(lines: &mut [RecognizeResult], eligible: impl Fn(usize) -> bool) {
+pub(crate) fn restore(
+    lines: &mut [RecognizeResult],
+    bounds: &[[i32; 4]],
+    eligible: impl Fn(usize) -> bool,
+) {
     if lines.len() < 5 {
         return;
     }
@@ -69,11 +72,12 @@ pub(crate) fn restore(lines: &mut [RecognizeResult], eligible: impl Fn(usize) ->
             && let Some(other) = alternate(word)
             && votes
                 .get(other.as_str())
-                .is_some_and(|w| w.strong == 0 && w.rows <= 2)
+                .is_none_or(|w| w.strong == 0 && w.rows <= 2)
         {
             replacements.insert(other, word.to_owned());
         }
     }
+    let wrapped = wrapped_changes(lines, bounds, &eligible, &mut replacements);
     if replacements.is_empty() {
         return;
     }
@@ -93,6 +97,85 @@ pub(crate) fn restore(lines: &mut [RecognizeResult], eligible: impl Fn(usize) ->
             line.text.replace_range(range, word);
         }
     }
+    for (i, start, part) in wrapped {
+        lines[i]
+            .text
+            .replace_range(start..start + part.len(), &part);
+    }
+}
+
+fn boundary(c: char) -> bool {
+    !matches!(c, 'ァ'..='ヺ' | 'ー')
+}
+
+fn follows(upper: [i32; 4], lower: [i32; 4]) -> bool {
+    let [x, y, right, bottom] = upper.map(i64::from);
+    let [left, top, _, end] = lower.map(i64::from);
+    let h = bottom - y;
+    h > 0
+        && right - x >= 12 * h
+        && (left - x).abs() <= h
+        && (end - top - h).abs() <= h / 4
+        && (h / 4..=h * 3 / 2).contains(&(top - bottom))
+}
+
+// Keep the original row boundaries. A partial token never supplies a vote.
+fn wrapped_changes(
+    lines: &[RecognizeResult],
+    bounds: &[[i32; 4]],
+    eligible: &impl Fn(usize) -> bool,
+    replacements: &mut HashMap<String, String>,
+) -> Vec<(usize, usize, String)> {
+    let mut changes = Vec::new();
+    if bounds.len() != lines.len() || replacements.is_empty() {
+        return Vec::new();
+    }
+    let mut counts = HashMap::new();
+    for (i, upper) in lines.iter().enumerate() {
+        let a = upper.text.rsplit(boundary).next().unwrap_or_default();
+        if !eligible(i)
+            || a.chars().count() < 2
+            || !replacements.keys().any(|word| word.starts_with(a))
+        {
+            continue;
+        }
+        let mut below = (0..lines.len()).filter(|&j| eligible(j) && follows(bounds[i], bounds[j]));
+        let Some(j) = below.next() else { continue };
+        if below.next().is_some()
+            || (0..lines.len()).any(|k| k != i && eligible(k) && follows(bounds[k], bounds[j]))
+        {
+            continue;
+        }
+        let lower = &lines[j];
+        let b = lower.text.split(boundary).next().unwrap_or_default();
+        if b.chars().count() < 2 {
+            continue;
+        }
+        let key = format!("{a}{b}");
+        let Some(new) = replacements.get(&key) else {
+            continue;
+        };
+        let (idx, start, part) = if new.starts_with(a) {
+            (j, 0, &new[a.len()..])
+        } else {
+            (i, upper.text.len() - a.len(), &new[..a.len()])
+        };
+        *counts.entry(key.clone()).or_insert(0usize) += 1;
+        let partner = if idx == i { lower } else { upper };
+        if lines[idx].mean_confidence >= 0.99 {
+            replacements.remove(&key);
+        } else if (0.97..0.99).contains(&lines[idx].mean_confidence)
+            && (0.99..=1.0).contains(&partner.mean_confidence)
+        {
+            changes.push((idx, start, part.to_owned(), key));
+        }
+    }
+    changes
+        .into_iter()
+        .filter_map(|(i, start, part, key)| {
+            (counts[&key] <= 2 && replacements.contains_key(&key)).then_some((i, start, part))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -115,7 +198,7 @@ mod tests {
         ] {
             let mut lines = vec![row(word, 0.999); 4];
             lines.push(row(&format!("次の{other} 12、{other}"), 0.98));
-            restore(&mut lines, |_| true);
+            restore(&mut lines, &[], |_| true);
             assert_eq!(lines[4].text, format!("次の{expected} 12、{expected}"));
             assert_eq!(lines[4].mean_confidence, 0.98);
         }
@@ -137,10 +220,62 @@ mod tests {
                 _ => {}
             }
             let before = lines[4].text.clone();
-            restore(&mut lines, |i| {
+            restore(&mut lines, &[], |i| {
                 !(case == 7 && i == 0 || case == 8 && i == 4)
             });
             assert_eq!(lines[4].text, before, "case {case}");
+        }
+    }
+    #[test]
+    fn wrapped_mark_requires_aligned_rows_and_full_word_support() {
+        for case in 0..11 {
+            let mut lines = vec![row("テレビジョン", 0.999); 4];
+            lines.push(row("ジョンの説明", 0.999));
+            lines.push(row("新しいテレピ", 0.98));
+            let mut bounds = vec![[0, 0, 0, 0]; 4];
+            bounds.extend([[10, 50, 220, 70], [30, 10, 440, 30]]);
+            match case {
+                0 => {}
+                1 => {
+                    lines[4] = row("ピジョンの説明", 0.98);
+                    lines[5] = row("新しいテレ", 0.999);
+                }
+                2 => bounds[4][0] = 150,
+                3 => bounds[4] = [10, 150, 220, 170],
+                4 => lines[4].text = "ジョンズの説明".into(),
+                5 => lines[5].mean_confidence = 0.999,
+                6 => {
+                    lines.push(lines[4].clone());
+                    bounds.push(bounds[4]);
+                }
+                7 => bounds[5][2] = 100,
+                8 => {
+                    lines.extend(vec![row("テレピジョン", 0.98); 2]);
+                    bounds.extend([[0; 4]; 2]);
+                }
+                10 => lines[4].mean_confidence = 0.975,
+                _ => {}
+            }
+            let before = lines.clone();
+            restore(&mut lines, &bounds, |i| case != 9 || i != 4);
+            assert_eq!(
+                lines[5].text,
+                if case == 0 || case == 8 {
+                    "新しいテレビ"
+                } else {
+                    &before[5].text
+                },
+                "case {case}"
+            );
+            assert_eq!(
+                lines[4].text,
+                if case == 1 {
+                    "ビジョンの説明"
+                } else {
+                    &before[4].text
+                },
+                "case {case}"
+            );
         }
     }
 }

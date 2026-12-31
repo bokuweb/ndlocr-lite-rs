@@ -924,7 +924,7 @@ impl CachedPageRecognizer {
         }
         if options.enable_cascade {
             crate::infer::printed_spaces::restore_repeated(crops, &mut recognized, &isolated);
-            crate::infer::repeated_kana::restore(&mut recognized, |i| {
+            crate::infer::repeated_kana::restore(&mut recognized, &bounds, |i| {
                 isolated[i] && !crops[i].is_vertical
             });
         }
