@@ -1,6 +1,6 @@
 //! Resolve a single ambiguous voicing mark using independent lines on this page.
 use super::parseq::RecognizeResult;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let mut offset = 0;
@@ -77,7 +77,7 @@ pub(crate) fn restore(
             replacements.insert(other, word.to_owned());
         }
     }
-    let wrapped = wrapped_changes(lines, bounds, &eligible, &mut replacements);
+    let wrapped = wrapped_changes(lines, bounds, &eligible, &replacements);
     if replacements.is_empty() {
         return;
     }
@@ -124,13 +124,14 @@ fn wrapped_changes(
     lines: &[RecognizeResult],
     bounds: &[[i32; 4]],
     eligible: &impl Fn(usize) -> bool,
-    replacements: &mut HashMap<String, String>,
+    replacements: &HashMap<String, String>,
 ) -> Vec<(usize, usize, String)> {
     let mut changes = Vec::new();
     if bounds.len() != lines.len() || replacements.is_empty() {
         return Vec::new();
     }
     let mut counts = HashMap::new();
+    let mut contested = HashSet::new();
     for (i, upper) in lines.iter().enumerate() {
         let a = upper.text.rsplit(boundary).next().unwrap_or_default();
         if !eligible(i)
@@ -163,7 +164,7 @@ fn wrapped_changes(
         *counts.entry(key.clone()).or_insert(0usize) += 1;
         let partner = if idx == i { lower } else { upper };
         if lines[idx].mean_confidence >= 0.99 {
-            replacements.remove(&key);
+            contested.insert(key);
         } else if (0.97..0.99).contains(&lines[idx].mean_confidence)
             && (0.99..=1.0).contains(&partner.mean_confidence)
         {
@@ -173,7 +174,7 @@ fn wrapped_changes(
     changes
         .into_iter()
         .filter_map(|(i, start, part, key)| {
-            (counts[&key] <= 2 && replacements.contains_key(&key)).then_some((i, start, part))
+            (counts[&key] <= 2 && !contested.contains(&key)).then_some((i, start, part))
         })
         .collect()
 }
@@ -226,6 +227,29 @@ mod tests {
             assert_eq!(lines[4].text, before, "case {case}");
         }
     }
+    #[test]
+    fn an_inferred_join_cannot_veto_an_independent_whole_word() {
+        let mut lines = vec![row("テレビジョン", 0.999); 4];
+        lines.extend([
+            row("記事のテレピ", 0.999),
+            row("ジョンの説明", 0.999),
+            row("テレピジョン", 0.98),
+            row("記事のテレピ", 0.98),
+            row("ジョンの説明", 0.999),
+        ]);
+        let mut bounds = vec![[0; 4]; 4];
+        bounds.extend([
+            [10, 10, 430, 30],
+            [10, 50, 220, 70],
+            [0; 4],
+            [10, 150, 430, 170],
+            [10, 190, 220, 210],
+        ]);
+        restore(&mut lines, &bounds, |_| true);
+        assert_eq!(lines[6].text, "テレビジョン");
+        assert_eq!(lines[7].text, "記事のテレピ");
+    }
+
     #[test]
     fn wrapped_mark_requires_aligned_rows_and_full_word_support() {
         for case in 0..11 {
