@@ -29,6 +29,8 @@ pub(crate) mod short_line_order;
 
 #[cfg(any(feature = "inference", test))]
 pub(crate) mod dense_line_recovery;
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod repeated_kana;
 
 #[cfg(any(feature = "inference", test))]
 pub(crate) mod tate_chu_yoko;
