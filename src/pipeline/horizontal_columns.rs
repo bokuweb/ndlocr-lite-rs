@@ -120,6 +120,99 @@ pub(crate) fn sort(lines: &mut [crate::pipeline::connect::RecognizedLine], colum
     }
 }
 
+// Narrow single-line images can produce several near-identical boxes plus
+// small fragments. Only switch when even their union misses a continuous tail.
+pub(crate) fn clipped_long_row(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    threshold: u8,
+    band: [usize; 4],
+    detections: &[crate::infer::deim::Detection],
+) -> bool {
+    let [left, top, right, bottom] = band;
+    let h = bottom - top;
+    let w = right - left;
+    if h < 8
+        || w < h.saturating_mul(32)
+        || height > h.saturating_mul(2)
+        || width > i32::MAX as usize
+        || height > i32::MAX as usize
+    {
+        return false;
+    }
+    let mut first = right;
+    let mut last = left;
+    let mut longest = 0;
+    let mut medium = false;
+    for detection in detections {
+        let [x0, y0, x1, y1] = detection.box_xyxy;
+        if !detection.class_name.starts_with("line_")
+            || !(0.0..0.75).contains(&detection.confidence)
+            || x0 < 0
+            || y0 < 0
+            || x0 >= x1
+            || y0 >= y1
+            || x1 as usize > width
+            || y1 as usize > height
+            || (y0 as usize).abs_diff(top) > h / 2
+            || (y1 as usize).abs_diff(bottom) > h / 2
+        {
+            return false;
+        }
+        medium |= detection.confidence >= 0.5;
+        first = first.min(x0 as usize);
+        last = last.max(x1 as usize);
+        longest = longest.max((x1 - x0) as usize);
+    }
+    let left_gap = first.saturating_sub(left);
+    let right_gap = right.saturating_sub(last);
+    let required = if medium { 4 * h } else { 2 * h };
+    if longest < w / 2
+        || left_gap.max(right_gap) < required
+        || !crate::pipeline::band_text_support::has_text_like_ink(
+            rgb,
+            width,
+            height,
+            band.map(|v| v as i32),
+            threshold,
+        )
+    {
+        return false;
+    }
+    // A gutter or distant speck must not turn a separate region into a suffix.
+    let mut gap = 0;
+    let mut runs = 0;
+    let mut tall = false;
+    for x in left..right {
+        let ink = (top..bottom)
+            .filter(|&y| {
+                let i = (y * width + x) * 3;
+                rgb[i..i + 3].iter().map(|&v| u16::from(v)).sum::<u16>() < u16::from(threshold) * 3
+            })
+            .count();
+        if ink == 0 {
+            tall = false;
+            gap += 1;
+            if gap >= h {
+                return false;
+            }
+        } else {
+            gap = 0;
+            let outside = if left_gap > right_gap {
+                x < first
+            } else {
+                x >= last
+            };
+            if outside && !tall && ink * 3 >= h {
+                tall = true;
+                runs += 1;
+            }
+        }
+    }
+    !medium || runs >= 4
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

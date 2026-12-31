@@ -1,0 +1,6 @@
+# Only for documents that consistently use fullwidth parentheses and hyphens.
+# This also changes ASCII punctuation in URLs and identifiers.
+line_replacements:
+  - { from: "(", to: "（" }
+  - { from: ")", to: "）" }
+  - { from: "-", to: "－" }

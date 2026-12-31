@@ -5,8 +5,28 @@ import hashlib
 import json
 import os
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
+
+
+def _open_asset(url):
+    """503 と応答開始前のタイムアウトに限り、間隔を広げて再試行する。"""
+    for delay in (2, 4):
+        try:
+            return urllib.request.urlopen(url, timeout=60)
+        except urllib.error.HTTPError as error:
+            if error.code != 503:
+                raise
+            error.close()
+        except urllib.error.URLError as error:
+            if not isinstance(error.reason, TimeoutError):
+                raise
+        except TimeoutError:
+            pass
+        time.sleep(delay)
+    return urllib.request.urlopen(url, timeout=60)
 
 
 def fetch_asset(asset, directory, offline=False):
@@ -24,7 +44,7 @@ def fetch_asset(asset, directory, offline=False):
     directory.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with urllib.request.urlopen(asset["url"], timeout=60) as response:
+        with _open_asset(asset["url"]) as response:
             with tempfile.NamedTemporaryFile(dir=directory, delete=False) as output:
                 temporary = Path(output.name)
                 digest = hashlib.sha256()

@@ -126,6 +126,9 @@ pub struct RecognizePageArgs {
     /// Recognize horizontal alphanumeric groups embedded in vertical lines.
     #[arg(long)]
     pub enable_tcy: bool,
+    /// Restore fullwidth digits in evenly spaced horizontal Japanese text.
+    #[arg(long)]
+    pub restore_digit_width: bool,
     #[arg(
         long,
         default_value = DEFAULT_RECOGNIZE_MODEL30_PATH,

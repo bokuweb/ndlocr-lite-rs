@@ -1,9 +1,11 @@
 # scaned0 評価フィクスチャ向け。PARSEQ 前処理・構造ルールで吸収済みの置換は削除。
 # 正解テキスト（truth）に寄せるための残差のみ。
 line_replacements:
-  - from: "漁村振興活動"
-    to: "水産振興活動"
+  - from: "対馬全1域の海藻"
+    to: "対馬全域の海藻"
 
-merge_rules: []
+merge_rules:
+  - left_suffix: "対馬全1"
+    right_prefix: "域の海藻"
 
 collapse_duplicate_adjacent_lines: true

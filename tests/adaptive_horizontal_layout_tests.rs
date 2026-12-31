@@ -109,3 +109,106 @@ fn invalid_uncertain_or_nearly_identical_hypotheses_are_not_switch_evidence() {
         assert_eq!(actual.len(), 6);
     }
 }
+
+fn long_row() -> Vec<u8> {
+    let mut rgb = vec![255; 1000 * 32 * 3];
+    for x in (10..990).step_by(14) {
+        block(&mut rgb, 1000, [x, 6, x + 3, 26]);
+        block(&mut rgb, 1000, [x, 6, x + 10, 9]);
+        block(&mut rgb, 1000, [x, 14, x + 9, 17]);
+    }
+    rgb
+}
+
+proptest::proptest! {
+    #[test]
+    fn clipped_long_row_recovers_either_end(missing in 60i32..245, left in proptest::bool::ANY) {
+        let rgb = long_row();
+        let bounds = if left { [10 + missing, 6, 986, 26] } else { [10, 6, 986 - missing, 26] };
+        let detected = vec![line(bounds, 0.4), line(bounds, 0.3)];
+        let (rows, reason) = prepare_page_line_detections(&rgb, 1000, 32, detected, 220, 25, 45);
+        proptest::prop_assert_eq!(reason, "clipped_long_row");
+        proptest::prop_assert_eq!(rows.len(), 1);
+        proptest::prop_assert!(rows[0].box_xyxy[0] <= 10 && rows[0].box_xyxy[2] >= 986);
+    }
+}
+
+#[test]
+fn long_row_needs_missing_text_and_weak_aligned_detections() {
+    let clipped = line([10, 6, 800, 26], 0.4);
+    for detected in [
+        vec![line([10, 6, 800, 26], 0.9)],
+        vec![line([10, 6, 980, 26], 0.4)],
+        vec![clipped.clone(), line([800, 6, 986, 26], 0.3)],
+        vec![line([10, 6, 100, 26], 0.4)],
+        vec![line([10, 6, 800, 26], f32::NAN)],
+    ] {
+        assert_eq!(
+            prepare_page_line_detections(&long_row(), 1000, 32, detected, 220, 25, 45).1,
+            "deim"
+        );
+    }
+    for noise in [true, false] {
+        let mut rgb = long_row();
+        for row in rgb.chunks_exact_mut(3000) {
+            row[800 * 3..].fill(255);
+        }
+        if noise {
+            block(&mut rgb, 1000, [975, 14, 977, 16]);
+        } else {
+            block(&mut rgb, 1000, [950, 6, 953, 26]);
+            block(&mut rgb, 1000, [950, 6, 960, 9]);
+        }
+        assert_eq!(
+            prepare_page_line_detections(&rgb, 1000, 32, vec![clipped.clone()], 220, 25, 45).1,
+            "deim"
+        );
+    }
+}
+
+#[test]
+fn medium_confidence_requires_multiple_missed_glyphs() {
+    let select = |rgb: &[u8], end| {
+        prepare_page_line_detections(
+            rgb,
+            1000,
+            32,
+            vec![line([10, 6, end, 26], 0.65)],
+            220,
+            25,
+            45,
+        )
+        .1
+    };
+    assert_eq!(select(&long_row(), 800), "clipped_long_row");
+    assert_eq!(select(&long_row(), 940), "deim");
+    let mut solid = long_row();
+    block(&mut solid, 1000, [800, 6, 986, 26]);
+    assert_eq!(select(&solid, 800), "deim");
+}
+
+#[test]
+fn long_band_retains_a_close_baseline_dot_but_not_distant_or_raised_points() {
+    for (dx, dy, keep) in [(3, 13, true), (16, 13, false), (3, 1, false)] {
+        let (w, h) = (1500, 48);
+        let mut rgb = vec![255; w * h * 3];
+        for x in (10..1410).step_by(20) {
+            block(&mut rgb, w, [x, 5, x + 4, 41]);
+            block(&mut rgb, w, [x, 5, x + 16, 9]);
+            block(&mut rgb, w, [x, 19, x + 16, 23]);
+        }
+        let x = 1406 + dx;
+        let y = 5 + dy + 12;
+        block(&mut rgb, w, [x, y, x + 4, y + 4]);
+        let (rows, _) = prepare_page_line_detections(
+            &rgb,
+            w,
+            h,
+            vec![line([10, 5, 1100, 41], 0.4)],
+            220,
+            25,
+            45,
+        );
+        assert_eq!(rows[0].box_xyxy[2] >= (x + 4) as i32, keep, "{dx} {dy}");
+    }
+}

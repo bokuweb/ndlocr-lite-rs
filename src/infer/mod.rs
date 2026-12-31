@@ -29,6 +29,8 @@ pub(crate) mod short_line_order;
 
 #[cfg(any(feature = "inference", test))]
 pub(crate) mod dense_line_recovery;
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod repeated_kana;
 
 #[cfg(any(feature = "inference", test))]
 pub(crate) mod tate_chu_yoko;
@@ -74,3 +76,35 @@ pub(crate) mod execution;
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub mod web_backend;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod digit_width;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod roman_numeral;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod mixed_script_gap;
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod parenthesis_width;
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod printed_separator;
+
+#[cfg(any(feature = "inference", test))]
+mod ink_runs;
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod printed_spaces;
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod quoted_dash;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod printed_minus;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod faint_vertical_prefix;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod wide_first_glyph;
+
+#[cfg(any(feature = "inference", test))]
+pub(crate) mod tall_leading_glyph;
